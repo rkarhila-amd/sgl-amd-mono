@@ -28,10 +28,11 @@ from inputs import BF, CORE, HIDDEN, MAXT, epoch, errors, gen, k2_weights, rnd
 
 from sgl_amd_mono.common import guard
 from sgl_amd_mono.common.peer import PeerBuffer
+from sgl_amd_mono.common.precompile import compile_only
 from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950 import layer as k2
 from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950 import layout as L
 from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.mono import blocks
-from sgl_amd_mono.qwen38_a95b_mxfp4.spec import NUMERICS, _compile_only
+from sgl_amd_mono.qwen38_a95b_mxfp4.spec import NUMERICS
 
 WIDE = blocks.MAXT  # layer_block's width in the spec
 REPLAY_WIDTHS = (8, WIDE, WIDE, 1, 3, 8, WIDE, 2, 5)
@@ -132,7 +133,7 @@ def compile_keys(keys):
     ok = True
     try:
         for key in keys[start:] + keys[:start]:
-            _compile_only((blocks.build_layer if is_wide(key) else k2.build)(key))
+            compile_only((blocks.build_layer if is_wide(key) else k2.build)(key))
         torch.cuda.synchronize()
     except Exception as e:  # reported, then every rank stops
         print(f"[rank {rank}] compile: {type(e).__name__}: {e}", flush=True)
