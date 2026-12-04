@@ -304,6 +304,24 @@ MODELS = {
         "concurrency": [1, 2, 4, 8, 16],
         "gate_concurrency": [1, 8],
     },
+    "glm53_mxfp4_tp2": {
+        "name": "GLM-5.3 (MXFP4), TP2",
+        "packages": ["glm53"],
+        "tp": 2,
+        "paths": {"GLM_53_MODEL_PATH": f"{HF}/amd/GLM-5.3-Quark-MXFP4-AttnFP8"},
+        "recipe": ("glm53_server", "TP2_ARGS"),
+        # test_glm53_kernels.py, its TP2 cases included, runs under glm53; the
+        # serving test's recipe is TP8
+        "kernel_tests": [],
+        "e2e_tests": [],
+        "microbench": [
+            "torchrun --nproc-per-node 2 test/kernels/glm53/time_layers.py --kind model --rows 4 --mxfp4"
+        ],
+        "evals": TEXT_EVALS,
+        # decode steps of up to 4 rows (width 4 only at TP2); 8 shows the fallback
+        "concurrency": [1, 2, 4, 8],
+        "gate_concurrency": [1, 4],
+    },
     "glm53_flash": {
         "name": "GLM-5.3-Flash",
         # the weekly run (Saturdays) only: the PR test covers every change to it
@@ -463,6 +481,27 @@ MODELS = {
         "evals": TEXT_EVALS,
         # EAGLE verify steps of 4 rows a request: 8 requests fill the 32-row width
         "concurrency": [1, 2, 4, 8],
+        "gate_concurrency": [1, 8],
+    },
+    "qwen38_a95b_mxfp4": {
+        "name": "Qwen3.8-2.4T-A95B (MXFP4)",
+        # the weekly run only (Saturdays): InferenceX does not benchmark it, so it
+        # is not in the PR test or the nightly. A dispatch with
+        # models=qwen38_a95b_mxfp4 still runs it.
+        "pr": False,
+        "weekly": True,
+        "packages": ["qwen38_a95b_mxfp4"],
+        "tp": 8,
+        "paths": {
+            "QWEN38_A95B_MXFP4_MODEL_PATH": f"{HF}/amd/Qwen3.8-2.4T-A95B-Quark-MXFP4"
+        },
+        "recipe": ("qwen38_a95b_mxfp4_server", "ARGS"),
+        "kernel_tests": ["test/kernels/test_qwen38_a95b_mxfp4_kernels.py"],
+        "e2e_tests": ["test/e2e/test_qwen38_a95b_mxfp4_server.py"],
+        "microbench": [],
+        "evals": TEXT_EVALS,
+        # decode steps of up to 8 rows
+        "concurrency": [1, 2, 4, 8, 16],
         "gate_concurrency": [1, 8],
     },
     "qwen38_flash_next": {
