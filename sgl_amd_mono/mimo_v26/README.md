@@ -12,6 +12,7 @@ integrated with the monokernel spec registry of this package; the features here 
 | + fused RoPE / V scale / KV insert for an fp8 KV cache (upstreamable form of `SGL_MIMO_FUSED_FRONT_FP8`) | `rkarhila-amd/sglang` branch `akd/mimo-v26-decode` |
 | AITER stack (5353593cd + #8114 + #8104 + #8115 merged) | `rkarhila-amd/aiter` branch `akd/mimo-v26-stack` |
 | FlyDSL MiMo attention with an fp8 KV cache (v1 .. v2f) | `rkarhila-amd/aiter` branch `akd/mimo-v26-fp8-attention`; the same as patches in `aiter/` |
+| Tuned fp8 blockscale GEMMs for MiMo decode shapes (qkv N3392 K6144: 28.3 -> ~15 us cold) | `rkarhila-amd/aiter` `akd/mimo-v26-fp8-attention`, `aiter/configs/model_configs/a8w8_blockscale_bpreshuffle_tuned_gemm_mimo_v26.csv` (also in the patch here) |
 | Plugin features (below) | `hooks.py` here |
 | Tools | `tools/` here |
 
