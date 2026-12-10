@@ -1,9 +1,9 @@
 diff --git a/aiter/configs/model_configs/a8w8_blockscale_bpreshuffle_tuned_gemm_mimo_v26.csv b/aiter/configs/model_configs/a8w8_blockscale_bpreshuffle_tuned_gemm_mimo_v26.csv
 new file mode 100644
-index 00000000..c40e46da
+index 00000000..fea33ea4
 --- /dev/null
 +++ b/aiter/configs/model_configs/a8w8_blockscale_bpreshuffle_tuned_gemm_mimo_v26.csv
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,33 @@
 +gfx,cu_num,M,N,K,libtype,kernelId,splitK,us,kernelName,tflops,bw,errRatio
 +gfx950,256,8,3392,6144,ck,7,0,13.5596,a8w8_blockscale_bpreshuffle_1x128x128_256x16x64x256_16x16_16x16_16x16x1_16x16x1_1x16x1x16_4_1x1_intrawave_v1,24.59,1544.58,0.0
 +gfx950,256,16,3392,6144,ck,7,0,13.4126,a8w8_blockscale_bpreshuffle_1x128x128_256x16x64x256_16x16_16x16_16x16x1_16x16x1_1x16x1x16_4_1x1_intrawave_v1,49.72,1569.22,0.0
@@ -28,8 +28,47 @@ index 00000000..c40e46da
 +gfx950,256,8,32768,6144,ck,10,0,33.5331,a8w8_blockscale_bpreshuffle_1x128x128_256x32x64x128_16x16_16x16_8x32x1_8x32x1_1x32x1x8_8_2x1_intrawave_v1,96.06,6020.92,0.0
 +gfx950,256,32,32768,6144,ck,12,0,35.4353,a8w8_blockscale_bpreshuffle_1x128x128_256x32x64x256_16x16_16x16_16x16x1_16x16x1_1x32x1x8_8_2x1_intrawave_v1,363.62,5746.26,0.0
 +gfx950,256,128,32768,6144,asm,5,1,49.8819,_ZN5aiter43fp8gemm_bf16_blockscale_BpreShuffle_128x128E,1033.23,4220.0,0.0
++gfx950,256,16384,3392,6144,flydsl,1,0,284.6574,flydsl_blockscale_8w_256x256x128_F8_F8_B16_ps1,2399.02,817.31,0.0
++gfx950,256,32768,3392,6144,flydsl,1,0,525.513,flydsl_blockscale_8w_256x256x128_F8_F8_B16_ps1,2598.98,845.77,0.0
++gfx950,256,16384,6144,16384,flydsl,1,0,1130.1525,flydsl_blockscale_8w_256x256x128_F8_F8_B16_ps1,2918.66,504.73,0.0
++gfx950,256,32768,6144,16384,flydsl,1,0,2258.4618,flydsl_blockscale_8w_256x256x128_F8_F8_B16_ps1,2921.05,460.57,0.0
++gfx950,256,16384,32768,6144,flydsl,1,0,2354.34,flydsl_blockscale_8w_256x256x128_F8_F8_B16_ps1,2802.09,584.34,0.0
++gfx950,256,32768,32768,6144,flydsl,1,0,4807.2557,flydsl_blockscale_8w_256x256x128_F8_F8_B16_ps1,2744.63,530.48,0.0
++gfx950,256,65536,3392,6144,flydsl,1,0,0,flydsl_blockscale_8w_256x256x128_F8_F8_B16_ps1,0,0,0.0
++gfx950,256,65536,6144,16384,flydsl,1,0,0,flydsl_blockscale_8w_256x256x128_F8_F8_B16_ps1,0,0,0.0
++gfx950,256,65536,32768,6144,flydsl,1,0,0,flydsl_blockscale_8w_256x256x128_F8_F8_B16_ps1,0,0,0.0
+diff --git a/aiter/configs/model_configs/mimo_v26_bf16_tuned_gemm.csv b/aiter/configs/model_configs/mimo_v26_bf16_tuned_gemm.csv
+new file mode 100644
+index 00000000..e67fe895
+--- /dev/null
++++ b/aiter/configs/model_configs/mimo_v26_bf16_tuned_gemm.csv
+@@ -0,0 +1,2 @@
++gfx,cu_num,M,N,K,bias,dtype,outdtype,scaleAB,bpreshuffle,libtype,solidx,splitK,us,kernelName,err_ratio,tflops,bw
++gfx950,256,65536,6144,2048,False,torch.bfloat16,torch.bfloat16,False,False,asm,10,1,1175.4554,_ZN5aiter24bf16gemm_bf16_tn_256x256E,0.0,1403.09,934.88
+diff --git a/aiter/configs/model_configs/minimax_m3_eagle_bf16_tuned_gemm.csv b/aiter/configs/model_configs/minimax_m3_eagle_bf16_tuned_gemm.csv
+index 6dae82c6..5e96d3a1 100644
+--- a/aiter/configs/model_configs/minimax_m3_eagle_bf16_tuned_gemm.csv
++++ b/aiter/configs/model_configs/minimax_m3_eagle_bf16_tuned_gemm.csv
+@@ -166,7 +166,7 @@ gfx950,256,16384,50016,6144,False,torch.bfloat16,torch.bfloat16,False,False,flyd
+ gfx950,256,32768,128,6144,False,torch.bfloat16,torch.bfloat16,False,False,torch,0,0,76.5095,native,0.0,673.64,5392.99
+ gfx950,256,32768,2304,6144,False,torch.bfloat16,torch.bfloat16,False,False,torch,0,0,677.3054,native,0.0,1369.71,859.23
+ gfx950,256,32768,2560,6144,False,torch.bfloat16,torch.bfloat16,False,False,torch,0,0,678.8079,native,0.0,1518.53,886.68
+-gfx950,256,32768,6144,2048,False,torch.bfloat16,torch.bfloat16,False,False,flydsl,76,1,791.4872,flydsl_hgemm_abf16_wbf16_bf16_t256x128x64x3_ks1_w4x2x1_bias0_ktail0_gm0_pft_gfx950,0.0,1041.88,710.1
++gfx950,256,32768,6144,2048,False,torch.bfloat16,torch.bfloat16,False,False,flydsl,83,1,604.7345,flydsl_hgemm_abf16_wbf16_bf16_t256x256x64x2_ks1_w2x4x1_bias0_ktail0_gm4_pht_gfx950,0.0,1363.63,929.39
+ gfx950,256,32768,6144,3072,False,torch.bfloat16,torch.bfloat16,False,False,asm,10,1,853.1612,_ZN5aiter24bf16gemm_bf16_tn_256x256E,0.0,1449.84,752.18
+ gfx950,256,32768,6144,4608,False,torch.bfloat16,torch.bfloat16,False,False,torch,0,0,1209.6803,native,0.0,1533.82,629.31
+ gfx950,256,32768,6144,6144,False,torch.bfloat16,torch.bfloat16,False,False,torch,0,0,1606.6476,native,0.0,1539.79,548.22
+@@ -227,7 +227,7 @@ gfx1250,256,2048,6144,2048,False,torch.bfloat16,torch.bfloat16,False,False,opus,
+ gfx1250,256,4096,6144,2048,False,torch.bfloat16,torch.bfloat16,False,False,opus,598,0,46.3781,opus_gemm_gfx1250_4wave_wl_co_128x128x256x128_4x1_16x16x32_0x0x0_w2x2_c4x4_p3_v1024w1,0.0,2222.58,1989.62
+ gfx1250,256,8192,6144,2048,False,torch.bfloat16,torch.bfloat16,False,False,opus,716,0,82.8806,opus_gemm_gfx1250_4wave_wlr_co_128x256x256x64_4x1_16x16x32_0x0x0_w2x2_c4x4_p4_v1024w1,0.0,2487.41,1923.05
+ gfx1250,256,16384,6144,2048,False,torch.bfloat16,torch.bfloat16,False,False,opus,716,0,164.3412,opus_gemm_gfx1250_4wave_wlr_co_128x256x256x64_4x1_16x16x32_0x0x0_w2x2_c4x4_p4_v1024w1,0.0,2508.91,1786.53
+-gfx1250,256,32768,6144,2048,False,torch.bfloat16,torch.bfloat16,False,False,opus,716,0,338.396,opus_gemm_gfx1250_4wave_wlr_co_128x256x256x64_4x1_16x16x32_0x0x0_w2x2_c4x4_p4_v1024w1,0.0,2436.89,1660.88
++gfx1250,256,32768,6144,2048,False,torch.bfloat16,torch.bfloat16,False,False,opus,716,0,338.396,opus_gemm_gfx1250_4wave_wlr_co_128x256x256x64_4x1_16x16x32_0x0x0_w2x2_c4x4_p4_v1024w1,0.0,2436.89,1660.8
+ gfx1250,256,1,6144,4608,False,torch.bfloat16,torch.bfloat16,False,False,triton,0,0,6.1257,auto,0.0,9.24,9247.04
+ gfx1250,256,2,6144,4608,False,torch.bfloat16,torch.bfloat16,False,False,triton,0,0,6.3765,auto,0.0,17.76,8886.71
+ gfx1250,256,4,6144,4608,False,torch.bfloat16,torch.bfloat16,False,False,triton,0,0,6.2501,auto,0.0,36.24,9073.31
 diff --git a/aiter/ops/flydsl/kernels/pa_decode_pingpong.py b/aiter/ops/flydsl/kernels/pa_decode_pingpong.py
-index f5dd717b..5d82ee86 100644
+index f5dd717b..4d3e6fc4 100644
 --- a/aiter/ops/flydsl/kernels/pa_decode_pingpong.py
 +++ b/aiter/ops/flydsl/kernels/pa_decode_pingpong.py
 @@ -1,7 +1,7 @@
@@ -41,7 +80,12 @@ index f5dd717b..5d82ee86 100644
  
  One CTA owns a task's full query block (``query_length * 16`` rows of one KV
  head) and streams 64-token K/V tiles into an LDS ring by async DMA. Its waves
-@@ -21,7 +21,9 @@ from functools import cache
+@@ -17,11 +17,14 @@ are computed but never stored; varlen padded queries repeat the last valid one
+ and the reducer drops them.
+ """
+ 
++import os
+ from functools import cache
  
  import flydsl.compiler as flyc
  import flydsl.expr as fx
@@ -51,10 +95,13 @@ index f5dd717b..5d82ee86 100644
  
  from aiter.ops.flydsl.aot_launch import aot_factory
  
-@@ -40,6 +42,36 @@ TILE = 64
+@@ -38,6 +41,37 @@ TILE = 64
+ # Scores may exceed the row's reference max by 2**RESCALE_LOG2 before P is
+ # rescaled; BF16 P and f32 l and O hold that range.
  RESCALE_LOG2 = 8.0
- 
- 
++MX_RESCALE_LOG2 = 16.0
++
++
 +def _permlane_swap(op, a, b):
 +    pair_ty = llvm.StructType.get_literal([T.i32, T.i32])
 +    pair = op(
@@ -83,12 +130,10 @@ index f5dd717b..5d82ee86 100644
 +    xb = fx.Float32(x).bitcast(fx.Int32)
 +    c, d = _permlane_swap(fx.rocdl.permlane32_swap, xb, xb)
 +    return fx.maxnumf(c.bitcast(fx.Float32), d.bitcast(fx.Float32))
-+
-+
+ 
+ 
  def pingpong_layout(query_length):
-     """(M_TILES, ROW_BLOCKS, CHUNKS): 16-row tiles per wave, row blocks, and
-     16-token chunks per wave; a 64-token tile has 64 // (16 * CHUNKS) slots."""
-@@ -71,6 +103,12 @@ def compile_pa_decode_pingpong(
+@@ -71,6 +105,12 @@ def compile_pa_decode_pingpong(
      seq_query_length=0,
      direct_output=False,
      pair_ctas=False,
@@ -101,14 +146,16 @@ index f5dd717b..5d82ee86 100644
  ):
      """The tile kernel's launch for one geometry.
  
-@@ -94,6 +132,25 @@ def compile_pa_decode_pingpong(
+@@ -94,6 +134,27 @@ def compile_pa_decode_pingpong(
      ``pair_ctas`` (planned launches) gives each CTA two adjacent work slots and
      runs a sequence's adjacent tasks as one range.
      """
 +    assert kv_dtype in ("bf16", "fp8"), f"unsupported kv_dtype: {kv_dtype}"
 +    IS_FP8 = kv_dtype == "fp8"
 +    pv_mx_int = int(pv_mx)
-+    assert pv_mx_int in (0, 1, 2, 3), f"pv_mx must be 0, 1, 2, or 3, got {pv_mx}"
++    assert pv_mx_int in (0, 1, 2, 3, 4), (
++        f"pv_mx must be 0, 1, 2, 3, or 4, got {pv_mx}"
++    )
 +    assert IS_FP8 or not qk_fp8, "qk_fp8 requires kv_dtype='fp8'"
 +    assert IS_FP8 or not pv_mx_int, "pv_mx requires kv_dtype='fp8'"
 +    assert IS_FP8 or not fp8_experiment, "fp8_experiment requires kv_dtype='fp8'"
@@ -127,23 +174,37 @@ index f5dd717b..5d82ee86 100644
      assert block_size % TILE == 0 and block_size & (block_size - 1) == 0
      # Windows and varlen query blocks reuse KV across CTAs, so keep it cacheable.
      dma_aux = 0 if window or varlen else 2
-@@ -104,14 +161,26 @@ def compile_pa_decode_pingpong(
+@@ -104,14 +165,40 @@ def compile_pa_decode_pingpong(
          # Four waves on two 40 KiB stages fit two CTAs per CU, so one CTA's Q
          # load and output store overlap the other's tiles.
          M, R, CH = 2, 4, 4
 +    if IS_FP8 and pv_mx_int and CH >= 2:
-+        if pv_mx_int == 3:
-+            PV_MX = 3 if (qk_fp8 and CH == 2) else (2 if CH == 2 else 1)
++        if pv_mx_int in (3, 4):
++            PV_MX = pv_mx_int if (qk_fp8 and CH == 2) else (2 if CH == 2 else 1)
 +        elif pv_mx_int == 2 and CH == 2:
 +            PV_MX = 2
 +        else:
 +            PV_MX = 1
 +    else:
 +        PV_MX = 0
-+    if PV_MX in (2, 3):
++    if PV_MX in (2, 3, 4):
 +        assert M == 2, f"pv_mx={PV_MX} requires M == 2, got {M}"
 +    assert not (PV_MX and skip_v_convert), "pv_mx cannot be combined with skip_v_convert"
-+    PIPE = bool(pipeline) and PV_MX == 3
++    if PV_MX == 4:
++        dec_lsum = os.environ.get("AITER_FLYDSL_FP8_DEC_LSUM", "lane").strip().lower()
++        assert dec_lsum in ("lane", "mfma"), (
++            f"AITER_FLYDSL_FP8_DEC_LSUM must be 'lane' or 'mfma', got {dec_lsum!r}"
++        )
++        dec_order = os.environ.get("AITER_FLYDSL_FP8_DEC_ORDER", "pipe").strip().lower()
++        assert dec_order in ("pipe", "orig"), (
++            f"AITER_FLYDSL_FP8_DEC_ORDER must be 'pipe' or 'orig', got {dec_order!r}"
++        )
++        LSUM_MFMA = dec_lsum == "mfma"
++        ORDER_PIPE = dec_order == "pipe"
++    else:
++        LSUM_MFMA = False
++        ORDER_PIPE = False
++    PIPE = (PV_MX == 4 and ORDER_PIPE) or (bool(pipeline) and PV_MX == 3)
 +    assert PIPE or fp8_stages <= 4, "fp8_stages=5 requires pipeline=True with pv_mx=3"
      SLOT_TOKENS = 16 * CH
      S = TILE // SLOT_TOKENS
@@ -157,7 +218,7 @@ index f5dd717b..5d82ee86 100644
      D = head_dim
      DV = value_dim
      GQA = query_group_size
-@@ -121,32 +190,87 @@ def compile_pa_decode_pingpong(
+@@ -121,32 +208,87 @@ def compile_pa_decode_pingpong(
      DIRECT = bool(direct_output) and bool(varlen) and not window
      PAIR = bool(pair_ctas) and not (window or DIRECT)
  
@@ -249,7 +310,7 @@ index f5dd717b..5d82ee86 100644
 -    MERGE_O = M * 16 * DV * 4
 -    MERGE_RB = MERGE_O + 2 * M * 16 * 4
      total_bytes = max(stages * STAGE, (S - 1) * R * MERGE_RB)
-+    if PV_MX in (2, 3):
++    if PV_MX in (2, 3, 4):
 +        assert total_bytes >= NWAVES * 32 * 32 * 4, (
 +            f"total LDS {total_bytes} bytes too small for 32x32 O epilogue"
 +        )
@@ -260,7 +321,7 @@ index f5dd717b..5d82ee86 100644
      scale_log2 = float(softmax_scale) * LOG2E
  
      @fx.struct
-@@ -159,11 +283,12 @@ def compile_pa_decode_pingpong(
+@@ -159,11 +301,12 @@ def compile_pa_decode_pingpong(
          nhd_layout = False
  
      kernel_name = (
@@ -270,25 +331,29 @@ index f5dd717b..5d82ee86 100644
      )
 -    # Online-softmax state: [m (M), l (M), O (M * NB)].
 -    STATE = 2 * M + M * NB
-+    # Online-softmax state: [m (1 for pv_mx=3, else M), l (1 for pv_mx=3, else M),
-+    # O (NB32 for pv_mx in (2, 3), else M * NB)].
-+    STATE = (2 if PV_MX == 3 else 2 * M) + (NB32 if PV_MX in (2, 3) else M * NB)
++    # Online-softmax state: [m (1 for pv_mx in (3, 4), else M), l (1 for pv_mx in (3, 4), else M),
++    # O (NB32 for pv_mx in (2, 3, 4), else M * NB)].
++    STATE = (2 if PV_MX in (3, 4) else 2 * M) + (NB32 if PV_MX in (2, 3, 4) else M * NB)
      if varlen:
          kernel_name += "_varlen"
      if DIRECT:
-@@ -175,6 +300,20 @@ def compile_pa_decode_pingpong(
+@@ -175,6 +318,24 @@ def compile_pa_decode_pingpong(
      SPLIT = max(seq_query_length // query_length, 1) if window and not varlen else 1
      if SPLIT > 1:
          kernel_name += f"_qs{SPLIT}"
 +    if IS_FP8 and qk_fp8:
 +        kernel_name += "_qk8"
-+    if PV_MX == 3:
++    if PV_MX == 4:
++        kernel_name += "_mx32g"
++        kernel_name += "_lm" if LSUM_MFMA else "_ll"
++        kernel_name += "_op" if ORDER_PIPE else "_oo"
++    elif PV_MX == 3:
 +        kernel_name += "_mx32qk"
 +    elif PV_MX == 2:
 +        kernel_name += "_pvmx32"
 +    elif PV_MX:
 +        kernel_name += "_pvmx"
-+    if PIPE:
++    if PIPE and PV_MX != 4:
 +        kernel_name += "_pp"
 +    if IS_FP8 and fp8_experiment:
 +        kernel_name += f"_x{fp8_experiment.replace(',', '-')}"
@@ -297,7 +362,7 @@ index f5dd717b..5d82ee86 100644
      SINK_T = {"f32": fx.Float32, "bf16": fx.BFloat16, "f16": fx.Float16, None: None}[
          sink_dtype
      ]
-@@ -201,6 +340,8 @@ def compile_pa_decode_pingpong(
+@@ -201,6 +362,8 @@ def compile_pa_decode_pingpong(
          out_ptr: fx.Pointer,
          sinks_ptr: fx.Pointer,
          num_kv_heads: fx.Int32,
@@ -306,7 +371,7 @@ index f5dd717b..5d82ee86 100644
      ):
          lds = PaDecodeLds(_LdsTraits, SharedStorage)
          lds.allocate()
-@@ -217,6 +358,8 @@ def compile_pa_decode_pingpong(
+@@ -217,6 +380,8 @@ def compile_pa_decode_pingpong(
          # materializing a layout transform in the staggered schedule.
          g = lane // 16
          l16 = lane % 16
@@ -315,7 +380,7 @@ index f5dd717b..5d82ee86 100644
          ts = warp // R
          rb = warp % R
          issuer = warp // GROUP_WAVES
-@@ -224,6 +367,26 @@ def compile_pa_decode_pingpong(
+@@ -224,6 +389,26 @@ def compile_pa_decode_pingpong(
          grp = issuer
          neg_inf = fx.Float32(float("-inf"))
          zero = fx.Float32(0.0)
@@ -342,7 +407,7 @@ index f5dd717b..5d82ee86 100644
          # Query of each of the wave's M tiles; padded tiles reuse the last query.
          queries = [rb * M + m for m in range_constexpr(M)]
          if const_expr(varlen):
-@@ -239,27 +402,165 @@ def compile_pa_decode_pingpong(
+@@ -239,27 +424,165 @@ def compile_pa_decode_pingpong(
              table_seq = seq // SPLIT if const_expr(SPLIT > 1) else seq
              valid = QLEN
  
@@ -358,7 +423,7 @@ index f5dd717b..5d82ee86 100644
 -        for m in range_constexpr(M):
 -            q_idx = queries[m]
 +        q_scales = []
-+        if const_expr(PV_MX == 3):
++        if const_expr(PV_MX in (3, 4)):
 +            # B operand of 32x32x64 QK: lane (h, n32) holds row n32's fp8 Q
 +            # bytes 64*kk + 32*h .. +31 across kk = 0..D//64-1 (3 x 8 VGPRs).
 +            q_idx_lane = rb * M + (n32 // 16)
@@ -521,7 +586,7 @@ index f5dd717b..5d82ee86 100644
  
          k_base = buf_base_i64(key_cache_ptr)
          v_base = buf_base_i64(value_cache_ptr)
-@@ -285,20 +586,38 @@ def compile_pa_decode_pingpong(
+@@ -285,20 +608,38 @@ def compile_pa_decode_pingpong(
  
          # DMA copy i of a stage writes LDS bytes [1024 i, 1024 i + 1024); lane l
          # fetches the global chunk the swizzle stores at chunk 64 i + l. K rows
@@ -567,7 +632,7 @@ index f5dd717b..5d82ee86 100644
              # The uniform route streams its paged KV non-temporally (aux 2, see
              # dma_aux) and each issuer group waits for its own DMAs with
              # vmcnt(0), so the byte offsets above stay explicit (lds_dma_16b).
-@@ -306,12 +625,23 @@ def compile_pa_decode_pingpong(
+@@ -306,12 +647,23 @@ def compile_pa_decode_pingpong(
                  fx.get_iter(ptr_buf_tensor(addr, num_records_bytes=fx.Int64(nbytes)))
              )
              for j in range_constexpr(copies):
@@ -596,7 +661,7 @@ index f5dd717b..5d82ee86 100644
  
          page_shift = (block_size // TILE).bit_length() - 1
          k_page_bytes32 = _uni(n_kv * (block_size * K_ROW))
-@@ -336,15 +666,42 @@ def compile_pa_decode_pingpong(
+@@ -336,15 +688,42 @@ def compile_pa_decode_pingpong(
              rows_m1 = ((left < TILE).select(left, TILE) - 1) * n_kv
              stage_off = stage * STAGE
  
@@ -643,7 +708,7 @@ index f5dd717b..5d82ee86 100644
  
          for s in range_constexpr(stages - 1):
              # Group 0 issues one tile later, in its softmax phase.
-@@ -356,62 +713,229 @@ def compile_pa_decode_pingpong(
+@@ -356,62 +735,234 @@ def compile_pa_decode_pingpong(
          # Loop-invariant LDS read offsets within a stage.
          kq = l16 // 4
          qq = l16 % 4
@@ -668,7 +733,7 @@ index f5dd717b..5d82ee86 100644
 -            for nb in range_constexpr(NB)
 -        ]
 -        v_imm = [c * 16 * V_ROW for c in range_constexpr(CH)]
-+        if const_expr(PV_MX == 3):
++        if const_expr(PV_MX in (3, 4)):
 +            k_tok32 = ts * SLOT_TOKENS + n32
 +            swz32 = (n32 >> 1) & 3
 +            k_lds = [
@@ -699,7 +764,7 @@ index f5dd717b..5d82ee86 100644
 +                [c * 16 * K_ROW + (kk // 2) * 128 for kk in range_constexpr(KK)]
 +                for c in range_constexpr(CH)
 +            ]
-+        if const_expr(PV_MX == 3):
++        if const_expr(PV_MX in (3, 4)):
 +            def v_tr8_lds_off32_qk(nb32, b):
 +                """Per-lane LDS byte offset in a stage for ds_read_tr8_b64 of V^T
 +                at 32-dim block nb32 (read b = 0: j = 0, 1; b = 1: j = 2, 3)."""
@@ -780,13 +845,17 @@ index f5dd717b..5d82ee86 100644
 -        )
 -        limit = [context - valid + queries[m] for m in range_constexpr(M)]
 -        rescale_raw = RESCALE_LOG2 / scale_log2
-+        if const_expr(PV_MX == 3):
++        if const_expr(PV_MX in (3, 4)):
++            l_init = fx.full(16, 0.0, fx.Float32) if const_expr(LSUM_MFMA) else zero
 +            init = (
-+                [neg_inf, zero]
++                [neg_inf, l_init]
 +                + [fx.full(16, 0.0, fx.Float32) for _ in range_constexpr(NB32)]
 +                + [_pin(fx.full(8, 0, fx.Int32))]
 +                + [_pin(fx.full(8, 0, fx.Int32)) for _ in range_constexpr(2)]
 +            )
++            if const_expr(LSUM_MFMA):
++                # Constant all-ones e4m3 (1.0 = 0x38) operand for row-sum l on the matrix core.
++                ones_fp8 = _pin(fx.full(8, fx.Int32(0x38383838), fx.Int32))
 +        elif const_expr(PV_MX == 2):
 +            init = (
 +                [neg_inf] * M
@@ -809,7 +878,7 @@ index f5dd717b..5d82ee86 100644
 +                    + [_pin(fx.full(8, 0, fx.Int32)) for _ in range_constexpr(M)]
 +                    + [_pin(fx.full(8, 0, fx.Int32)) for _ in range_constexpr(2)]
 +                )
-+        if const_expr(PV_MX == 3):
++        if const_expr(PV_MX in (3, 4)):
 +            limit_lane = context - valid + (rb * M + (n32 // 16))
 +            eff_scale_log2 = fx.Float32(scale_log2) * k_descale_f32 * q_scales[0]
 +            rescale_raw = fx.Float32(RESCALE_LOG2) / eff_scale_log2
@@ -834,25 +903,25 @@ index f5dd717b..5d82ee86 100644
 +        def eff_scale(m):
 +            return (
 +                eff_scale_log2[m]
-+                if const_expr(IS_FP8 and qk_fp8 and PV_MX != 3)
++                if const_expr(IS_FP8 and qk_fp8 and PV_MX not in (3, 4))
 +                else eff_scale_log2
++            )
++
++        def resc_raw(m):
++            return (
++                rescale_raw[m]
++                if const_expr(IS_FP8 and qk_fp8 and PV_MX not in (3, 4))
++                else rescale_raw
 +            )
  
 -        def scaled_ref(m_raw):
 -            return (m_raw > neg_inf).select(m_raw * fx.Float32(scale_log2), zero)
-+        def resc_raw(m):
-+            return (
-+                rescale_raw[m]
-+                if const_expr(IS_FP8 and qk_fp8 and PV_MX != 3)
-+                else rescale_raw
-+            )
-+
 +        def scaled_ref(m_raw, m=0):
 +            return (m_raw > neg_inf).select(m_raw * eff_scale(m), zero)
  
 -        def rescale(st, lmax):
 +        def rescale(st, lmax, rowmax=None):
-+            if const_expr(PV_MX == 3):
++            if const_expr(PV_MX in (3, 4)):
 +                rmax = rowmax[0]
 +                m_new = fx.maxnumf(st[0], rmax)
 +                corr = fx.Float32(
@@ -862,7 +931,8 @@ index f5dd717b..5d82ee86 100644
 +                    )
 +                )
 +                corr_b = fx.full(16, corr, fx.Float32)
-+                return [m_new, st[1] * corr] + [
++                l_scaled = st[1] * corr_b if const_expr(LSUM_MFMA) else st[1] * corr
++                return [m_new, l_scaled] + [
 +                    st[2 + nb32] * corr_b for nb32 in range_constexpr(NB32)
 +                ]
              out_m = []
@@ -911,7 +981,7 @@ index f5dd717b..5d82ee86 100644
              return out_m + out_l + out_o
  
          def stage_bases(stage):
-@@ -420,6 +944,54 @@ def compile_pa_decode_pingpong(
+@@ -420,6 +971,54 @@ def compile_pa_decode_pingpong(
  
          mma_k32 = fx.make_mma_atom(fx.rocdl.MFMA(16, 16, 32, fx.BFloat16))
          mma_k16 = fx.make_mma_atom(fx.rocdl.MFMA(16, 16, 16, fx.BFloat16))
@@ -939,7 +1009,7 @@ index f5dd717b..5d82ee86 100644
 +                )
 +                return fx.Vector(c_frag.load())
 +
-+            if const_expr(PV_MX in (2, 3)):
++            if const_expr(PV_MX in (2, 3, 4)):
 +                mma_f8_32 = fx.make_mma_atom(
 +                    fx.rocdl.cdna4.MFMA_Scale(32, 32, 64, fx.Float8E4M3FN)
 +                )
@@ -966,16 +1036,21 @@ index f5dd717b..5d82ee86 100644
  
          def mfma(atom, acc, a, b):
              """acc + a b on register fragments; the fragment copies fold away."""
-@@ -433,11 +1005,73 @@ def compile_pa_decode_pingpong(
+@@ -431,13 +1030,77 @@ def compile_pa_decode_pingpong(
+             fx.gemm(atom, frags[0], frags[1], frags[2], frags[0])
+             return fx.Vector(frags[0].load())
  
-         def qk(stage):
+-        def qk(stage):
++        def qk(stage, k_preloaded=None):
              """S = K Q^T for a stage: lane (g, l16) of chunk c holds token
 -            slot + 16c + 4g + i, row l16."""
-+            slot + 16c + 4g + i, row l16 (or for pv_mx=3, lane (h, n32) holds
++            slot + 16c + 4g + i, row l16 (or for pv_mx in (3, 4), lane (h, n32) holds
 +            D[8j + 4h + k][n32])."""
              k_stage, _ = stage_bases(stage)
-+            if const_expr(PV_MX == 3):
++            if const_expr(PV_MX in (3, 4)):
 +                def k_chunk32(kk):
++                    if const_expr(k_preloaded is not None):
++                        return k_preloaded[kk]
 +                    c0 = lds.load(k_stage[0] + k_imm[kk], fx.Int32, 4)
 +                    c1 = lds.load(k_stage[1] + k_imm[kk], fx.Int32, 4)
 +                    return fx.Vector.from_elements(
@@ -1041,7 +1116,7 @@ index f5dd717b..5d82ee86 100644
                  return [
                      lds.load(k_stage[kk % 2] + k_imm[c][kk], fx.Int64, 2).bitcast(
                          fx.BFloat16
-@@ -447,22 +1081,93 @@ def compile_pa_decode_pingpong(
+@@ -447,22 +1110,135 @@ def compile_pa_decode_pingpong(
  
              # Chunk c + 1's K reads issue under chunk c's MFMAs.
              k_ops = k_chunk(0)
@@ -1070,9 +1145,9 @@ index f5dd717b..5d82ee86 100644
              ]
  
 -        def soft(it, s_flat, state, masked):
-+        def soft(it, s_flat, state, masked, p_buf=None):
++        def soft(it, s_flat, state, masked, p_buf=None, k_stage_next=None):
              """Online softmax of one tile's scores: (state with O rescaled, P)."""
-+            if const_expr(PV_MX == 3):
++            if const_expr(PV_MX in (3, 4)):
 +                lane_tok = it * TILE + ts * SLOT_TOKENS + 4 * h
 +                vals = []
 +                for j in range_constexpr(4):
@@ -1090,13 +1165,22 @@ index f5dd717b..5d82ee86 100644
 +                for v in vals[1:]:
 +                    mx = fx.maxnumf(mx, v)
 +                rm = _row_max2_h(mx)
-+                over = mx > state[0] + resc_raw(0)
++                row_valid = rm > neg_inf
 +                st = list(state)
++                if const_expr(PV_MX == 4):
++                    rm_exp = row_valid.select(
++                        fx.fma(rm, eff_scale(0), -scaled_ref(state[0], 0)), zero
++                    )
++                    over = row_valid & (
++                        (state[0] <= neg_inf)
++                        | (rm_exp > fx.Float32(MX_RESCALE_LOG2))
++                    )
++                else:
++                    over = mx > state[0] + resc_raw(0)
 +                if any_lane(over):
 +                    st = rescale(st, [mx], [rm])
 +                neg_ref = -scaled_ref(st[0], 0)
 +                sc_l = eff_scale(0)
-+                row_valid = rm > neg_inf
 +                x_safe = row_valid.select(fx.fma(rm, sc_l, neg_ref), zero)
 +                t = x_safe.to(fx.Int32)
 +                floor_i = t - (t.to(fx.Float32) > x_safe).select(
@@ -1107,15 +1191,38 @@ index f5dd717b..5d82ee86 100644
 +                s = (s > fx.Int32(254)).select(fx.Int32(254), s)
 +                s = row_valid.select(s, fx.Int32(127))
 +                offset = neg_ref + (fx.Int32(127) - s).to(fx.Float32)
-+                p = [
-+                    fx.Float32(fx.exp2(fx.fma(v, sc_l, offset), fastmath="fast"))
-+                    for v in vals
-+                ]
-+                lane_sum = p[0]
-+                for val in p[1:]:
-+                    lane_sum = lane_sum + val
-+                inv_mult = (s << fx.Int32(23)).bitcast(fx.Float32)
-+                st[1] = fx.fma(lane_sum, inv_mult, st[1])
++                if const_expr(PV_MX == 4 and k_stage_next is not None):
++                    k_next_stage, _ = stage_bases(k_stage_next)
++                    n_kk = D // 64
++                    n_k_reads = 2 * n_kk
++                    k_read_at = {
++                        (i * len(vals)) // n_k_reads: i
++                        for i in range_constexpr(n_k_reads)
++                    }
++                    k_raw = [None] * n_k_reads
++                    p = []
++                    for idx, v in enumerate(vals):
++                        p.append(
++                            fx.Float32(
++                                fx.exp2(fx.fma(v, sc_l, offset), fastmath="fast")
++                            )
++                        )
++                        if const_expr(idx in k_read_at):
++                            ri = k_read_at[idx]
++                            k_raw[ri] = lds.load(
++                                k_next_stage[ri % 2] + k_imm[ri // 2], fx.Int32, 4
++                            )
++                else:
++                    p = [
++                        fx.Float32(fx.exp2(fx.fma(v, sc_l, offset), fastmath="fast"))
++                        for v in vals
++                    ]
++                if const_expr(PV_MX in (3, 4) and not LSUM_MFMA):
++                    lane_sum = p[0]
++                    for val in p[1:]:
++                        lane_sum = lane_sum + val
++                    inv_mult = (s << fx.Int32(23)).bitcast(fx.Float32)
++                    st[1] = fx.fma(lane_sum, inv_mult, st[1])
 +                p_words = []
 +                for j in range_constexpr(4):
 +                    lo = fx.rocdl.cvt_pk_fp8_f32(
@@ -1136,11 +1243,21 @@ index f5dd717b..5d82ee86 100644
 +                    p_words + [p_buf[0][i] for i in range_constexpr(4, 8)],
 +                    dtype=fx.Int32,
 +                )
++                if const_expr(PV_MX == 4 and k_stage_next is not None):
++                    k_preloaded = [
++                        fx.Vector.from_elements(
++                            [k_raw[2 * kk][i] for i in range_constexpr(4)]
++                            + [k_raw[2 * kk + 1][i] for i in range_constexpr(4)],
++                            dtype=fx.Int32,
++                        )
++                        for kk in range_constexpr(D // 64)
++                    ]
++                    return st, [(p_op, s)], k_preloaded
 +                return st, [(p_op, s)]
              lane_tok = it * TILE + ts * SLOT_TOKENS + g * 4
              scores = []
              lmax = []
-@@ -483,81 +1188,271 @@ def compile_pa_decode_pingpong(
+@@ -483,81 +1259,280 @@ def compile_pa_decode_pingpong(
                      mx = fx.maxnumf(mx, v)
                  scores.append(vals)
                  lmax.append(mx)
@@ -1227,14 +1344,14 @@ index f5dd717b..5d82ee86 100644
 +                        p_op = fx.Vector.from_elements(
 +                            p_words + [p_buf[m][i] for i in range_constexpr(CH, 8)],
 +                            dtype=fx.Int32,
-+                        )
+                         )
 +                        p_ops.append((p_op, fx.Int32(s)))
 +                else:
 +                    p = []
 +                    for v in scores[m]:
 +                        e = fx.Float32(
 +                            fx.exp2(fx.fma(v, sc_m, neg_ref), fastmath="fast")
-                         )
++                        )
 +                        p.append(e)
 +                        st[M + m] = st[M + m] + e
 +                        if const_expr(len(p) % width == 0):
@@ -1277,8 +1394,8 @@ index f5dd717b..5d82ee86 100644
              _, v_stage = stage_bases(stage)
              pairs = max(CH // 2, 1)
 +
-+            if const_expr(PV_MX in (2, 3)):
-+                num_ml = 2 if PV_MX == 3 else 2 * M
++            if const_expr(PV_MX in (2, 3, 4)):
++                num_ml = 2 if PV_MX in (3, 4) else 2 * M
 +                o_acc = [st[num_ml + nb32] for nb32 in range_constexpr(NB32)]
 +                v_buf = list(v_buf)
 +
@@ -1311,6 +1428,15 @@ index f5dd717b..5d82ee86 100644
 +                        scale_a=neutral_e8m0,
 +                        scale_b=p_scale,
 +                    )
++                if const_expr(LSUM_MFMA):
++                    l_acc = mfma_fp8_32(
++                        st[1],
++                        ones_fp8,
++                        p_op,
++                        scale_a=neutral_e8m0,
++                        scale_b=p_scale,
++                    )
++                    return [st[0], l_acc] + o_acc + v_buf
 +                return st[:num_ml] + o_acc + v_buf
 +
              o_acc = [
@@ -1460,7 +1586,7 @@ index f5dd717b..5d82ee86 100644
  
          def step(it, state, masked):
              rel = it - t_begin
-@@ -570,7 +1465,19 @@ def compile_pa_decode_pingpong(
+@@ -570,7 +1545,19 @@ def compile_pa_decode_pingpong(
              # Tile it + ISSUERS has tile it's issuers.
              if (issuer == rel % ISSUERS) & (nxt < t_end):
                  issue(nxt, nxt_stage)
@@ -1469,7 +1595,7 @@ index f5dd717b..5d82ee86 100644
 +                gpu.barrier()
              s_flat = qk(stage)
 +            if const_expr(PV_MX):
-+                p_buf_n = 1 if const_expr(PV_MX in (2, 3)) else M
++                p_buf_n = 1 if const_expr(PV_MX in (2, 3, 4)) else M
 +                st, p_flat = soft(
 +                    it, s_flat, state[:STATE], masked, state[STATE : STATE + p_buf_n]
 +                )
@@ -1480,14 +1606,16 @@ index f5dd717b..5d82ee86 100644
              st, p_flat = soft(it, s_flat, state, masked)
              return pv(stage, p_flat, st)
  
-@@ -626,6 +1533,34 @@ def compile_pa_decode_pingpong(
+@@ -626,6 +1613,47 @@ def compile_pa_decode_pingpong(
              gpu.barrier()
              return list(state) + list(s_next)
  
 +        def pipe_step(it, carry, masked):
-+            # Software-pipelined pv_mx=3 tile loop: iteration t reads K of t+1
-+            # and V of t, overlapping QK(t+1) MFMAs and K LDS reads with
-+            # softmax(t) VALU and PV(t).
++            # Software-pipelined pv_mx in (3, 4) tile loop:
++            # - pv_mx == 4: soft(t) interleaves K(t+1) LDS reads, then QK(t+1),
++            #   then PV(t) + l(t) MFMA, so soft(t+1) never waits on QK(t+1) and
++            #   QK(t+1) never waits on K LDS reads.
++            # - pv_mx == 3: QK(t+1), soft(t), PV(t).
 +            rel = it - t_begin
 +            state = carry[: STATE + 3]
 +            s_cur = carry[STATE + 3 :]
@@ -1498,10 +1626,21 @@ index f5dd717b..5d82ee86 100644
 +            nxt_stage = smod(rel + LEAD)
 +            if (issuer == (rel + LEAD) % ISSUERS) & (nxt < t_end):
 +                issue(nxt, nxt_stage)
-+            s_next = qk(smod(rel + 1))
-+            st, p_flat = soft(
-+                it, s_cur, state[:STATE], masked, state[STATE : STATE + 1]
-+            )
++            if const_expr(PV_MX == 4):
++                st, p_flat, k_preloaded = soft(
++                    it,
++                    s_cur,
++                    state[:STATE],
++                    masked,
++                    state[STATE : STATE + 1],
++                    k_stage_next=smod(rel + 1),
++                )
++                s_next = qk(smod(rel + 1), k_preloaded=k_preloaded)
++            else:
++                s_next = qk(smod(rel + 1))
++                st, p_flat = soft(
++                    it, s_cur, state[:STATE], masked, state[STATE : STATE + 1]
++                )
 +            out_st = pv(
 +                smod(rel), p_flat, st, state[STATE + 1 : STATE + 3]
 +            )
@@ -1515,7 +1654,7 @@ index f5dd717b..5d82ee86 100644
          if const_expr(stagger):
              # Prologue: tile 0 ready for group 0's QK, then group 1 falls one
              # phase behind.
-@@ -646,6 +1581,44 @@ def compile_pa_decode_pingpong(
+@@ -646,6 +1674,44 @@ def compile_pa_decode_pingpong(
              results = c_out[:STATE]
              if grp == 0:
                  gpu.barrier()
@@ -1560,7 +1699,7 @@ index f5dd717b..5d82ee86 100644
          else:
              for tile_i, state in range(t_begin, t_split, 1, init=init):
                  interior = yield step(fx.Int32(tile_i), state, False)
-@@ -656,17 +1629,55 @@ def compile_pa_decode_pingpong(
+@@ -656,17 +1722,59 @@ def compile_pa_decode_pingpong(
          fx.rocdl.s_waitcnt(vmcnt=0)
          gpu.barrier()
  
@@ -1575,9 +1714,13 @@ index f5dd717b..5d82ee86 100644
 -            [final[2 * M + m * NB + nb] for nb in range_constexpr(NB)]
 -            for m in range_constexpr(M)
 -        ]
-+        if const_expr(PV_MX == 3):
++        if const_expr(PV_MX in (3, 4)):
 +            m_row = final[0] * eff_scale(0)
-+            l_row = final[1] + fx.Float32(fx.gpu.shuffle_xor(final[1], 32, WAVE))
++            l_row = (
++                fx.Float32(final[1][0])
++                if const_expr(LSUM_MFMA)
++                else final[1] + fx.Float32(fx.gpu.shuffle_xor(final[1], 32, WAVE))
++            )
 +            m_swap = fx.Float32(fx.gpu.shuffle_xor(m_row, 16, WAVE))
 +            l_swap = fx.Float32(fx.gpu.shuffle_xor(l_row, 16, WAVE))
 +            is_m1 = (g & 1) != 0
@@ -1591,10 +1734,10 @@ index f5dd717b..5d82ee86 100644
 +                for sh in (16, 32):
 +                    lr = lr + fx.Float32(fx.gpu.shuffle_xor(lr, sh, WAVE))
 +                l_fin.append(lr)
-+        if const_expr(PV_MX in (2, 3)):
++        if const_expr(PV_MX in (2, 3, 4)):
 +            # Convert O from 32x32x64 accumulator layout to per-(m, nb16) layout
 +            # once per task via free LDS stage buffers (4 KiB per wave, 32 KiB total).
-+            num_ml = 2 if PV_MX == 3 else 2 * M
++            num_ml = 2 if PV_MX in (3, 4) else 2 * M
 +            o_fin = [[None] * NB for _ in range_constexpr(M)]
 +            wave_o_base = warp * (32 * 32 * 4)
 +            for nb32 in range_constexpr(NB32):
@@ -1627,7 +1770,7 @@ index f5dd717b..5d82ee86 100644
  
          def scratch(slot_i):
              return ((slot_i - 1) * R + rb) * MERGE_RB
-@@ -763,6 +1774,8 @@ def compile_pa_decode_pingpong(
+@@ -763,6 +1871,8 @@ def compile_pa_decode_pingpong(
                  if const_expr(window or DIRECT):
                      # Row of query q, head h in out [tokens, KV heads * GQA, DV].
                      row = (queries[m] * n_kv + kv_h) * GQA + l16
@@ -1636,7 +1779,7 @@ index f5dd717b..5d82ee86 100644
                  for nb in range_constexpr(NB):
                      o = o_fin[m][nb] * wb[0]
                      for j in range_constexpr(1, S):
-@@ -772,6 +1785,8 @@ def compile_pa_decode_pingpong(
+@@ -772,6 +1882,8 @@ def compile_pa_decode_pingpong(
                              4,
                          )
                          o = o + o1 * wb[j]
@@ -1645,7 +1788,7 @@ index f5dd717b..5d82ee86 100644
                      buf_copy_store(
                          pout_t,
                          row * (DV // 4) + nb * 4 + g,
-@@ -800,8 +1815,8 @@ def compile_pa_decode_pingpong(
+@@ -800,8 +1912,8 @@ def compile_pa_decode_pingpong(
          # The next task's ring fill reuses the merge scratch.
          gpu.barrier()
  
@@ -1656,7 +1799,7 @@ index f5dd717b..5d82ee86 100644
          pmax_ptr: fx.Pointer,
          psum_ptr: fx.Pointer,
          pout_ptr: fx.Pointer,
-@@ -816,6 +1831,8 @@ def compile_pa_decode_pingpong(
+@@ -816,6 +1928,8 @@ def compile_pa_decode_pingpong(
          work_capacity: fx.Int32,
          query_map_ptr: fx.Pointer,
          out_ptr: fx.Pointer,
@@ -1665,7 +1808,7 @@ index f5dd717b..5d82ee86 100644
      ):
          work = fx.recast_iter(fx.Int32, work_info_ptr)
  
-@@ -876,6 +1893,8 @@ def compile_pa_decode_pingpong(
+@@ -876,6 +1990,8 @@ def compile_pa_decode_pingpong(
                          out_ptr,
                          pout_ptr,
                          fx.Int32(0),
@@ -1674,7 +1817,7 @@ index f5dd717b..5d82ee86 100644
                      )
              if fuse:
                  # Zero weight and zero output: the reducer scales output by weight.
-@@ -929,56 +1948,12 @@ def compile_pa_decode_pingpong(
+@@ -929,56 +2045,12 @@ def compile_pa_decode_pingpong(
                      out_ptr,
                      pout_ptr,
                      fx.Int32(0),
@@ -1734,7 +1877,7 @@ index f5dd717b..5d82ee86 100644
          out_ptr: fx.Pointer,
          query_ptr: fx.Pointer,
          key_cache_ptr: fx.Pointer,
-@@ -991,6 +1966,8 @@ def compile_pa_decode_pingpong(
+@@ -991,6 +2063,8 @@ def compile_pa_decode_pingpong(
          sinks_ptr: fx.Pointer,
          query_map_ptr: fx.Pointer,
          num_kv_heads: fx.Int32,
@@ -1743,7 +1886,7 @@ index f5dd717b..5d82ee86 100644
      ):
          seq = fx.Int32(fx.block_idx.x)
          context = _uni(
-@@ -1030,45 +2007,325 @@ def compile_pa_decode_pingpong(
+@@ -1030,45 +2104,325 @@ def compile_pa_decode_pingpong(
              out_ptr,
              sinks_ptr,
              num_kv_heads,
@@ -2107,7 +2250,7 @@ index f5dd717b..5d82ee86 100644
      launch = pa_decode_pingpong_window_launch if window else pa_decode_pingpong_launch
      launch.compile_hints["fastmath"] = "contract"
 diff --git a/aiter/ops/flydsl/unified_attention_bf16.py b/aiter/ops/flydsl/unified_attention_bf16.py
-index 15915741..89878903 100644
+index 15915741..b96ece05 100644
 --- a/aiter/ops/flydsl/unified_attention_bf16.py
 +++ b/aiter/ops/flydsl/unified_attention_bf16.py
 @@ -1,12 +1,14 @@
@@ -2187,16 +2330,39 @@ index 15915741..89878903 100644
  def _pseudo_capacity(num_tokens, num_seqs, block=_QUERY_BLOCK):
      # Sequence i has ceil(q_i / b) <= q_i / b + (b - 1) / b query blocks.
      return -(-num_tokens // block) + num_seqs
-@@ -294,6 +341,8 @@ def _route(
-     uniform = (
+@@ -295,6 +342,8 @@ def _route(
          1 <= query_length <= _MAX_QUERY_LENGTH and num_tokens == num_seqs * query_length
      )
-+    if k.dtype == torch.float8_e4m3fn and not uniform:
-+        return None, "fp8 KV is supported on the uniform and window routes only"
      windowed = bool(_sliding_window(window_size))
++    if k.dtype == torch.float8_e4m3fn and not uniform and windowed:
++        return None, "fp8 KV is not supported on windowed varlen"
      if not uniform:
          if not _varlen_enabled():
-@@ -363,12 +412,28 @@ def _common_decline(
+             return None, (
+@@ -322,6 +371,22 @@ def _route(
+         return None, f"requires max_seqlen_q >= 1, got {query_length}"
+     if not windowed and _pseudo_capacity(num_tokens, num_seqs) > _MAX_PSEUDO_SEQS:
+         return None, f"{num_tokens} query tokens exceed the varlen planner"
++    if not windowed and k.dtype == torch.float8_e4m3fn:
++        if not _varlen_optimized_eligible(q, k, out, max_seqlen_k):
++            return (
++                None,
++                "fp8 KV varlen requires the optimized varlen route (page 128, 1 KV head, max_seqlen_k >= 4096, canonical out)",
++            )
++        num_cu = _num_cu(q.device.index)
++        if (
++            num_cu != 256
++            or _varlen_optimized_spec(q, k, out, num_seqs, max_seqlen_k, num_cu)
++            is None
++        ):
++            return (
++                None,
++                "fp8 KV varlen requires 256 CUs and at least 2 query blocks per CU",
++            )
+     return ("window_varlen" if windowed else "varlen"), None
+ 
+ 
+@@ -363,12 +428,28 @@ def _common_decline(
          return f"requires gfx950, got {arch}"
      if shuffled_kv_cache or k.dim() != 4 or v.dim() != 4:
          return "requires the linear [blocks, page, kv_heads, dim] KV cache"
@@ -2231,7 +2397,7 @@ index 15915741..89878903 100644
      if output_scale is not None:
          return "output_scale is not supported"
      if alibi_slopes is not None or qq_bias is not None:
-@@ -442,6 +507,16 @@ def _common_decline(
+@@ -442,6 +523,16 @@ def _common_decline(
  # knows when a graph or stream dies, so only release_flydsl_resources frees them.
  _WORKSPACES: dict = {}
  _COLD_CAPTURE_WARNED: set = set()
@@ -2248,7 +2414,7 @@ index 15915741..89878903 100644
  
  
  def release_flydsl_resources() -> None:
-@@ -463,6 +538,7 @@ def release_flydsl_resources() -> None:
+@@ -463,6 +554,7 @@ def release_flydsl_resources() -> None:
  
      _WORKSPACES.clear()
      _COLD_CAPTURE_WARNED.clear()
@@ -2256,7 +2422,34 @@ index 15915741..89878903 100644
      for name, factories in (
          (f"{__package__}.kernels.pa_decode_pingpong", ("compile_pa_decode_pingpong",)),
          (f"{__package__}.kernels.pa_decode_plan", ("compile_query_block_map",)),
-@@ -625,6 +701,8 @@ def _unified_attention_varlen(
+@@ -581,10 +673,13 @@ def _unified_attention_varlen_optimized(
+     num_cu,
+     spec,
+     explicit,
++    k_descale=None,
++    v_descale=None,
+ ):
+     from . import unified_attention_varlen
+ 
+     need = spec[0]
++    is_fp8 = k.dtype == torch.float8_e4m3fn
+     with torch.cuda.device(q.device):
+         workspace = _workspace(
+             q,
+@@ -609,6 +704,12 @@ def _unified_attention_varlen_optimized(
+             workspace,
+             num_cu,
+             spec,
++            k_descale=(_unit_descale(q.device) if k_descale is None else k_descale)
++            if is_fp8
++            else None,
++            v_descale=(_unit_descale(q.device) if v_descale is None else v_descale)
++            if is_fp8
++            else None,
+         )
+ 
+ 
+@@ -625,6 +726,8 @@ def _unified_attention_varlen(
      explicit,
      query_block=_QUERY_BLOCK,
      uniform=False,
@@ -2265,7 +2458,7 @@ index 15915741..89878903 100644
  ):
      """Generic varlen launch over pseudo-sequences of ``query_block`` queries.
  
-@@ -727,6 +805,35 @@ def _unified_attention_varlen(
+@@ -727,6 +830,35 @@ def _unified_attention_varlen(
                  ptr_arg(psum, fx.Float32),
                  ptr_arg(pout, fx.BFloat16),
              )
@@ -2301,7 +2494,7 @@ index 15915741..89878903 100644
          compiled = compile_pa_decode_pingpong.lazy(
              head_dim=_HEAD_DIM,
              value_dim=_VALUE_DIM,
-@@ -736,13 +843,14 @@ def _unified_attention_varlen(
+@@ -736,13 +868,14 @@ def _unified_attention_varlen(
              softmax_scale=float(softmax_scale),
              varlen=True,
              direct_output=bool(direct),
@@ -2318,7 +2511,7 @@ index 15915741..89878903 100644
              ptr_arg(block_table, fx.Int32),
              # Read only by the direct-output specialization.
              ptr_arg(out, fx.BFloat16) if direct else null_f32,
-@@ -753,6 +861,7 @@ def _unified_attention_varlen(
+@@ -753,6 +886,7 @@ def _unified_attention_varlen(
              ptr_arg(plan.work_info, fx.Int32),
              capacity,
              ptr_arg(query_map, fx.Int32),
@@ -2326,7 +2519,7 @@ index 15915741..89878903 100644
              stream,
          )
          if direct:
-@@ -804,6 +913,8 @@ def _unified_attention_uniform(
+@@ -804,6 +938,8 @@ def _unified_attention_uniform(
      sinks,
      explicit,
      query_length,
@@ -2335,7 +2528,7 @@ index 15915741..89878903 100644
  ):
      """Sequence s owns query rows [s * query_length, (s + 1) * query_length):
      the plan reads ``seqused_k`` directly and no query map is built. The
-@@ -859,6 +970,35 @@ def _unified_attention_uniform(
+@@ -859,6 +995,35 @@ def _unified_attention_uniform(
          live_task_upper_bound = num_kv_heads * min(
              capacity, num_seqs * -(-int(max_seqlen_k) // _PLAN_TILE_TOKENS)
          )
@@ -2371,7 +2564,7 @@ index 15915741..89878903 100644
          compiled = compile_pa_decode_pingpong.lazy(
              head_dim=_HEAD_DIM,
              value_dim=_VALUE_DIM,
-@@ -868,6 +1008,7 @@ def _unified_attention_uniform(
+@@ -868,6 +1033,7 @@ def _unified_attention_uniform(
              softmax_scale=float(softmax_scale),
              # One CTA per CU: fuse task pairs when live tasks can exceed the CUs.
              pair_ctas=live_task_upper_bound > num_cu,
@@ -2379,7 +2572,7 @@ index 15915741..89878903 100644
          )
          null_f32 = flyc.from_c_void_p(fx.Float32, 0)
          _run_compiled(
-@@ -876,8 +1017,8 @@ def _unified_attention_uniform(
+@@ -876,8 +1042,8 @@ def _unified_attention_uniform(
              ptr_arg(psum, fx.Float32),
              ptr_arg(pout, fx.BFloat16),
              ptr_arg(q, fx.BFloat16),
@@ -2390,7 +2583,7 @@ index 15915741..89878903 100644
              ptr_arg(block_table, fx.Int32),
              # Unread: this route writes partials for the reducer.
              null_f32,
-@@ -889,6 +1030,7 @@ def _unified_attention_uniform(
+@@ -889,6 +1055,7 @@ def _unified_attention_uniform(
              capacity,
              # Uniform query rows: the query map is unread.
              ptr_arg(plan.work_info, fx.Int32),
@@ -2398,7 +2591,7 @@ index 15915741..89878903 100644
              stream,
          )
          output = out.as_strided(
-@@ -944,6 +1086,8 @@ def _unified_attention_window(
+@@ -944,6 +1111,8 @@ def _unified_attention_window(
      window,
      sinks,
      explicit,
@@ -2407,7 +2600,7 @@ index 15915741..89878903 100644
  ):
      """One CTA per (sequence, KV head) over its window; writes out directly.
  
-@@ -1008,6 +1152,35 @@ def _unified_attention_window(
+@@ -1008,6 +1177,35 @@ def _unified_attention_window(
              contexts = seqused_k
              grid_seqs = num_seqs * (query_length // cta_queries)
          sink_dtype = None if sinks is None else _SINK_DTYPES[sinks.dtype]
@@ -2443,7 +2636,7 @@ index 15915741..89878903 100644
          compiled = compile_pa_decode_pingpong.lazy(
              head_dim=_HEAD_DIM,
              value_dim=_VALUE_DIM,
-@@ -1019,6 +1192,7 @@ def _unified_attention_window(
+@@ -1019,6 +1217,7 @@ def _unified_attention_window(
              window=window,
              sink_dtype=sink_dtype,
              seq_query_length=query_length or 0,
@@ -2451,7 +2644,7 @@ index 15915741..89878903 100644
          )
          sink_arg = ptr_arg(contexts, fx.Int32)
          if sinks is not None:
-@@ -1030,8 +1204,8 @@ def _unified_attention_window(
+@@ -1030,8 +1229,8 @@ def _unified_attention_window(
              compiled,
              ptr_arg(out, fx.BFloat16),
              ptr_arg(q, fx.BFloat16),
@@ -2462,7 +2655,7 @@ index 15915741..89878903 100644
              ptr_arg(block_table, fx.Int32),
              int(block_table.shape[1]),
              int(q.stride(0)),
-@@ -1041,6 +1215,7 @@ def _unified_attention_window(
+@@ -1041,6 +1240,7 @@ def _unified_attention_window(
              ptr_arg(query_map, fx.Int32),
              grid_seqs,
              num_kv_heads,
@@ -2470,7 +2663,7 @@ index 15915741..89878903 100644
              torch.cuda.current_stream(dev),
          )
      return out
-@@ -1138,6 +1313,8 @@ def unified_attention_flydsl(
+@@ -1138,6 +1338,8 @@ def unified_attention_flydsl(
              min(_sliding_window(window_size), 1 << 30),
              sinks,
              explicit,
@@ -2479,7 +2672,16 @@ index 15915741..89878903 100644
          )
      if route == "varlen":
          num_cu = _num_cu(q.device.index)
-@@ -1191,6 +1368,8 @@ def unified_attention_flydsl(
+@@ -1157,6 +1359,8 @@ def unified_attention_flydsl(
+                 num_cu,
+                 spec,
+                 explicit,
++                k_descale=k_descale,
++                v_descale=v_descale,
+             )
+         return _unified_attention_varlen(
+             q,
+@@ -1191,6 +1395,8 @@ def unified_attention_flydsl(
              explicit,
              query_block=int(max_seqlen_q),
              uniform=True,
@@ -2488,10 +2690,1440 @@ index 15915741..89878903 100644
          )
      return _unified_attention_uniform(
          q,
-@@ -1204,4 +1383,6 @@ def unified_attention_flydsl(
+@@ -1204,4 +1410,6 @@ def unified_attention_flydsl(
          sinks,
          explicit,
          int(max_seqlen_q),
 +        k_descale=k_descale,
 +        v_descale=v_descale,
      )
+diff --git a/aiter/ops/flydsl/unified_attention_varlen.py b/aiter/ops/flydsl/unified_attention_varlen.py
+index 93d137d2..09916031 100644
+--- a/aiter/ops/flydsl/unified_attention_varlen.py
++++ b/aiter/ops/flydsl/unified_attention_varlen.py
+@@ -27,13 +27,16 @@ heads = 256 rows. A call launches, in order:
+    partials into ``out``.
+ """
+ 
++import os
+ from functools import cache
+ 
+ import flydsl.compiler as flyc
+ import flydsl.expr as fx
+ import torch
++from flydsl._mlir.dialects import llvm
+ from flydsl.compiler.protocol import dsl_size_of
+ from flydsl.expr import const_expr, gpu, range_constexpr
++from flydsl.expr.typing import T
+ 
+ from aiter.jit.utils.lds_capacity import get_lds_capacity_bytes
+ 
+@@ -105,6 +108,27 @@ TILE = 64
+ SUM_LOG2 = 8
+ SUM_LIMIT = float(2**SUM_LOG2)
+ NREF_UNSET = float(2.0**126)
++# Rescale threshold for the MX32 path: the per-tile e8m0 scale already keeps
++# quantized P in fp8 range, so the running reference only needs to keep the
++# fp32 O and l accumulators in range. Rescaling when a row's max in exp2
++# units against the current reference exceeds 2**MX_RESCALE_LOG2 keeps every
++# unscaled P <= 2**16, far inside fp32 over 1M tokens.
++MX_RESCALE_LOG2 = 16
++
++
++def _fp8_varlen_mx() -> bool:
++    return os.environ.get("AITER_FLYDSL_FP8_VARLEN_MX", "0") == "1"
++
++
++def _row_max2_h(x):
++    pair_ty = llvm.StructType.get_literal([T.i32, T.i32])
++    xb = fx.Float32(x).bitcast(fx.Int32)
++    pair = fx.rocdl.permlane32_swap(
++        pair_ty, fx.as_ir_value(xb), fx.as_ir_value(xb), False, False
++    )
++    c = fx.Int32(llvm.extractvalue(T.i32, pair, [0])).bitcast(fx.Float32)
++    d = fx.Int32(llvm.extractvalue(T.i32, pair, [1])).bitcast(fx.Float32)
++    return fx.maxnumf(c, d)
+ 
+ 
+ def shared_ptr(elem_ty):
+@@ -127,13 +151,31 @@ def shared_ptr(elem_ty):
+ 
+ @aot_factory("unified_attention_varlen_tile")
+ @cache
+-def compile_tile_kernel(block_size, softmax_scale):
++def compile_tile_kernel(block_size, softmax_scale, kv_dtype="bf16", mx32=False):
+     """The tile kernel's launch for one page size and scale.
+ 
+     The launch reads an int32 [blocks, 4] query map of (first query row,
+     block-table row, valid queries, unused) per query block; queries at or past
+     the valid count repeat the last one and are not stored.
+     """
++    assert kv_dtype in ("bf16", "fp8"), f"unsupported kv_dtype: {kv_dtype}"
++    IS_FP8 = kv_dtype == "fp8"
++    MX32 = bool(mx32)
++    assert IS_FP8 or not MX32, "mx32 requires kv_dtype='fp8'"
++    # Measurement-only ablation switches for the MX32 path (not for production).
++    _ablate_raw = os.environ.get("AITER_FLYDSL_VARLEN_ABLATE", "").strip()
++    _ablate = {t.strip() for t in _ablate_raw.split(",") if t.strip()}
++    _valid_ablate = {"nodma", "nokv_lds", "nosoftmax", "noqk", "nopv"}
++    _unknown_ablate = _ablate - _valid_ablate
++    assert not _unknown_ablate, (
++        f"unknown AITER_FLYDSL_VARLEN_ABLATE tokens: {sorted(_unknown_ablate)}"
++    )
++    abl_nodma = MX32 and ("nodma" in _ablate)
++    abl_nokv_lds = MX32 and ("nokv_lds" in _ablate)
++    abl_nosoftmax = MX32 and ("nosoftmax" in _ablate)
++    abl_noqk = MX32 and ("noqk" in _ablate)
++    abl_nopv = MX32 and ("nopv" in _ablate)
++    abl_suffix = ("_abl_" + "_".join(sorted(_ablate))) if (MX32 and _ablate) else ""
+     assert block_size >= TILE and block_size & (block_size - 1) == 0
+     D, DV, GQA, QLEN = _HEAD_DIM, _VALUE_DIM, _GQA, _QUERY_BLOCK
+     M, R, CH = LAYOUT
+@@ -144,28 +186,33 @@ def compile_tile_kernel(block_size, softmax_scale):
+     ROWS = QLEN * GQA
+     assert R * M * 16 >= ROWS, "layout must cover every query row"
+ 
+-    K_ROW = D * 2
+-    V_ROW = DV * 2
+-    K_CPR = D // 8
+-    V_CPR = DV // 8
++    K_ROW = D if IS_FP8 else D * 2
++    V_ROW = DV if IS_FP8 else DV * 2
++    K_CPR = D // 16 if IS_FP8 else D // 8
++    V_CPR = DV // 16 if IS_FP8 else DV // 8
+     K_STAGE = TILE * K_ROW
+     V_STAGE = TILE * V_ROW
+     STAGE = K_STAGE + V_STAGE
+     LEAD = STAGES - 1
+     KK = D // 32
+     NB = DV // 16
++    NB32 = DV // 32
+     TILES_PER_PLAN = KV_COMPUTE_BLOCK // TILE
+     total_bytes = STAGES * STAGE
++    if MX32:
++        assert total_bytes >= NWAVES * 32 * 32 * 4
+     # The ring is split by operand: the four V stages contiguous in [0, 64 KiB)
+-    # (stage s at 16 KiB s), the four K stages in [64 KiB, 160 KiB) (stage s at
+-    # 64 KiB + 24 KiB s). Every V read is then one resident base per nb plus an
+-    # immediate below 2**16, and K stages {0, 1} / {2, 3} each share one base per
+-    # K half (see stage_bases).
++    # (stage s at 16 KiB s, or 8 KiB s for fp8), the four K stages above them.
++    # Every V read is then one resident base per nb plus an immediate below 2**16,
++    # and K stages {0, 1} / {2, 3} each share one base per K half (see stage_bases).
+     K_BASE, V_BASE, K_STRIDE, V_STRIDE = STAGES * V_STAGE, 0, K_STAGE, V_STAGE
+     assert STAGES * V_STAGE <= 1 << 16, "every V read must be base + a 16-bit DS offset"
+-    # The XOR bases need stage strides and bases with no bits below 8 KiB (the
+-    # swizzle flips bits 4-7).
+-    assert all(x % 8192 == 0 for x in (K_BASE, V_BASE, K_STRIDE, V_STRIDE))
++    # The XOR bases need stage strides and bases with no bits below 8 KiB (4 KiB
++    # for fp8 K, where the swizzle only flips bits 4-5).
++    assert all(
++        x % (4096 if IS_FP8 else 8192) == 0
++        for x in (K_BASE, V_BASE, K_STRIDE, V_STRIDE)
++    )
+     scale_log2 = float(softmax_scale) * LOG2E
+ 
+     @fx.struct
+@@ -173,11 +220,15 @@ def compile_tile_kernel(block_size, softmax_scale):
+         buf: fx.Array[fx.Int32, total_bytes // 4, 16]
+ 
+     kernel_name = (
+-        f"pa_decode_pingpong_persist_kvbf16_d{D}_v{DV}_bs{block_size}_gqa{GQA}"
++        f"pa_decode_pingpong_persist_kv{kv_dtype}_d{D}_v{DV}_bs{block_size}_gqa{GQA}"
+         f"_mtp{QLEN}_m{M}r{R}c{CH}_s{STAGES}_direct"
++        + ("_mx32_v4" if MX32 else "")
++        + abl_suffix
+     )
+-    # Online-softmax state: [m (M), l (M), O (M * NB)].
+-    STATE = 2 * M + M * NB
++    # Online-softmax state: [m (1 for mx32, else M), l (1 for mx32, else M),
++    # O (NB32 for mx32, else M * NB)].
++    STATE = (2 + NB32) if MX32 else (2 * M + M * NB)
++    S_COUNT = 2 if MX32 else (M * CH)
+ 
+     @flyc.jit
+     def _task(
+@@ -190,6 +241,8 @@ def compile_tile_kernel(block_size, softmax_scale):
+         value_cache_ptr: fx.Pointer,
+         block_tables_ptr: fx.Pointer,
+         query_map_ptr: fx.Pointer,
++        k_descale_ptr: fx.Pointer,
++        v_descale_ptr: fx.Pointer,
+         max_blocks_per_seq: fx.Int32,
+         stride_q_row: fx.Int32,
+         stride_q_head: fx.Int32,
+@@ -210,6 +263,8 @@ def compile_tile_kernel(block_size, softmax_scale):
+         # between the buffer loads and this fixed staggered MFMA schedule.
+         g = lane // 16
+         l16 = lane % 16
++        h = lane // 32
++        n32 = lane % 32
+         # The wave's token slot and row block. ts is always 0 and rb the wave, but
+         # spelling them out keeps LLVM's register allocation of the fast schedule.
+         ts = warp // R
+@@ -217,6 +272,27 @@ def compile_tile_kernel(block_size, softmax_scale):
+         grp = warp // (NWAVES // 2)  # waves 0-3 and 4-7 run one phase apart
+         neg_inf = fx.Float32(float("-inf"))
+         zero = fx.Float32(0.0)
++        if const_expr(IS_FP8):
++            k_descale_f32 = uniform(
++                fx.Int32(
++                    fx.ptr_load(
++                        fx.recast_iter(fx.Int32, k_descale_ptr),
++                        result_type=fx.Vector.make_type(1, fx.Int32),
++                    )[0]
++                )
++            ).bitcast(fx.Float32)
++            v_descale_f32 = uniform(
++                fx.Int32(
++                    fx.ptr_load(
++                        fx.recast_iter(fx.Int32, v_descale_ptr),
++                        result_type=fx.Vector.make_type(1, fx.Int32),
++                    )[0]
++                )
++            ).bitcast(fx.Float32)
++            eff_scale_log2 = fx.Float32(scale_log2) * k_descale_f32
++        else:
++            v_descale_f32 = fx.Float32(1.0)
++            eff_scale_log2 = fx.Float32(scale_log2)
+         # Query of each of the wave's M tiles; padded tiles reuse the last query.
+         queries = [rb * M + m for m in range_constexpr(M)]
+         qmap = fx.ptr_load(
+@@ -228,11 +304,68 @@ def compile_tile_kernel(block_size, softmax_scale):
+         valid = uniform(fx.Int32(qmap[2]))
+ 
+         def load_q():
+-            """Q as QK's B operand: lane (g, l16) holds head l16, dims 32 kk + 8 g."""
++            """Q as QK's B operand."""
+             q_buf = ptr_buf_tensor(query_ptr, fx.BFloat16)
+             q_tiled = fx.logical_divide(q_buf, fx.make_layout(1, 1))
+             q_atom = fx.make_copy_atom(fx.rocdl.BufferCopy128b(), fx.BFloat16)
+             q_reg = fx.make_rmem_tensor(fx.make_layout(8, 1), fx.BFloat16)
++            if const_expr(MX32):
++                q_idx_lane = rb * M + (n32 // 16)
++                q_idx_lane = (q_idx_lane < valid).select(q_idx_lane, valid - 1)
++                q_row = first_row + q_idx_lane
++                base_elem = q_row * stride_q_row + l16 * stride_q_head + h * 32
++                segs = []
++                amax = fx.Float32(0.0)
++                for seg in range_constexpr(D // 64):
++                    seg_vals = []
++                    for chunk in range_constexpr(4):
++                        fx.copy(
++                            q_atom,
++                            fx.slice(
++                                q_tiled, (None, base_elem + seg * 64 + chunk * 8)
++                            ),
++                            q_reg,
++                        )
++                        f32_vec = fx.Vector(fx.memref_load_vec(q_reg)).to(fx.Float32)
++                        for i in range_constexpr(8):
++                            v = fx.Float32(f32_vec[i])
++                            amax = fx.maxnumf(amax, fx.absf(v))
++                            seg_vals.append(v)
++                    segs.append(seg_vals)
++                amax = _row_max2_h(amax)
++                amax_c = fx.maxnumf(amax, fx.Float32(1e-12))
++                q_scale = amax_c / fx.Float32(448.0)
++                inv_qscale = fx.Float32(448.0) / amax_c
++
++                def _pack32(vals):
++                    words = []
++                    for w in range_constexpr(8):
++                        clipped = []
++                        for i in range_constexpr(4):
++                            sv = vals[w * 4 + i] * inv_qscale
++                            sv = (sv > fx.Float32(448.0)).select(
++                                fx.Float32(448.0),
++                                (sv < fx.Float32(-448.0)).select(
++                                    fx.Float32(-448.0), sv
++                                ),
++                            )
++                            clipped.append(sv)
++                        lo = fx.rocdl.cvt_pk_fp8_f32(
++                            T.i32, clipped[0], clipped[1], fx.Int32(0), False
++                        )
++                        words.append(
++                            fx.Int32(
++                                fx.rocdl.cvt_pk_fp8_f32(
++                                    T.i32, clipped[2], clipped[3], lo, True
++                                )
++                            )
++                        )
++                    return fx.Vector.from_elements(words, dtype=fx.Int32)
++
++                return [
++                    _pack32(segs[seg]) for seg in range_constexpr(D // 64)
++                ], q_scale
++
+             q_ops = []
+             for m in range_constexpr(M):
+                 q_idx = queries[m]
+@@ -246,9 +379,11 @@ def compile_tile_kernel(block_size, softmax_scale):
+                     )
+                     ops_m.append(fx.Vector(fx.memref_load_vec(q_reg)))
+                 q_ops.append(ops_m)
+-            return q_ops
++            return q_ops, fx.Float32(1.0)
+ 
+-        q_ops = load_q()
++        q_ops, q_scale = load_q()
++        if const_expr(MX32):
++            eff_scale_log2 = eff_scale_log2 * q_scale
+ 
+         k_base = buf_base_i64(key_cache_ptr)
+         v_base = buf_base_i64(value_cache_ptr)
+@@ -280,35 +415,50 @@ def compile_tile_kernel(block_size, softmax_scale):
+         # the last wait; keep any other such access out of the tile loop. The
+         # counter is per wave, so each wave waits for its own share and the
+         # s_barrier after the wait releases a stage once every wave has.
+-        K8 = TILE * K_CPR // WAVE // NWAVES
+-        V8 = TILE * V_CPR // WAVE // NWAVES
+-        assert K8 * WAVE * NWAVES == TILE * K_CPR and V8 * WAVE * NWAVES == TILE * V_CPR
++        K_WAVE_COPIES = TILE * K_CPR // WAVE
++        V_WAVE_COPIES = TILE * V_CPR // WAVE
++        assert K_WAVE_COPIES * WAVE == TILE * K_CPR and V_WAVE_COPIES * WAVE == TILE * V_CPR
++        K_EXACT = K_WAVE_COPIES % NWAVES == 0
++        V_EXACT = V_WAVE_COPIES % NWAVES == 0
++        K8 = K_WAVE_COPIES // NWAVES if K_EXACT else -(-K_WAVE_COPIES // NWAVES)
++        V8 = V_WAVE_COPIES // NWAVES if V_EXACT else -(-V_WAVE_COPIES // NWAVES)
+         TILE_LOADS = K8 + V8
++        dma_after_exp = (6, 16, 26) if IS_FP8 else DMA_AFTER_EXP
+         # Every vmcnt(TILE_LOADS) wait counts all of a tile's loads as issued.
+-        assert len(DMA_AFTER_EXP) == TILE_LOADS
+-        assert max(DMA_AFTER_EXP) < M * CH * 4
++        assert len(dma_after_exp) == TILE_LOADS
++        assert max(dma_after_exp) < M * CH * 4
+ 
+         # A stage holds a token's K (V) row as 16-byte chunks, chunk c at
+         # c ^ swizzle(token): the XOR spreads the read lanes over the LDS banks.
+-        # Rows of 24 chunks are not a power of two, so no SwizzleType.
++        # Rows of 24 (12) chunks are not a power of two, so no SwizzleType.
+         def k_swizzle(tok):
+-            return (tok >> 1) & 7
++            return (tok >> 1) & (3 if IS_FP8 else 7)
+ 
+         def v_swizzle(tok):
++            if const_expr(MX32):
++                return (tok & 7) ^ (((tok >> 3) & 1) << 2)
++            if const_expr(IS_FP8):
++                return (tok & 7) ^ (((tok >> 4) & 1) << 2)
+             return (tok & 7) << 1
+ 
+         # DMA copy i of a stage writes LDS bytes [1024 i, 1024 i + 1024); lane l
+         # fetches the global chunk the swizzle stores at chunk 64 i + l.
+-        def dma_offsets(copies, cpr, tok_bytes, swizzle):
++        def dma_offsets(copies, wave_copies, cpr, tok_bytes, swizzle, exact):
+             offs = []
+             for j in range_constexpr(copies):
+-                pos = (warp * copies + j) * WAVE + lane
++                wave_idx = (warp * copies + j) if exact else (j * NWAVES + warp)
++                wave_idx_c = (
++                    wave_idx
++                    if exact
++                    else (wave_idx < wave_copies).select(wave_idx, fx.Int32(0))
++                )
++                pos = wave_idx_c * WAVE + lane
+                 tok = pos // cpr
+                 offs.append(tok * tok_bytes + ((pos % cpr) ^ swizzle(tok)) * 16)
+             return offs
+ 
+-        k_voff = dma_offsets(K8, K_CPR, K_ROW, k_swizzle)
+-        v_voff = dma_offsets(V8, V_CPR, V_ROW, v_swizzle)
++        k_voff = dma_offsets(K8, K_WAVE_COPIES, K_CPR, K_ROW, k_swizzle, K_EXACT)
++        v_voff = dma_offsets(V8, V_WAVE_COPIES, V_CPR, V_ROW, v_swizzle, V_EXACT)
+ 
+         page_shift = (block_size // TILE).bit_length() - 1
+ 
+@@ -320,14 +470,20 @@ def compile_tile_kernel(block_size, softmax_scale):
+         # its m0 is one add) and the DMA bound. A lane's offset is row * ROW + chunk
+         # (one KV head), so the bound is rows * ROW with rows = clamp(lim - tok0, 0,
+         # TILE); lim = min(context, t_end * TILE) also empties tiles past t_end.
+-        lds8_k = [
+-            uniform(fx.Int32(K_BASE + (warp * K8 + j) * (WAVE * 16)))
+-            for j in range_constexpr(K8)
+-        ]
+-        lds8_v = [
+-            uniform(fx.Int32(V_BASE + (warp * V8 + j) * (WAVE * 16)))
+-            for j in range_constexpr(V8)
+-        ]
++        def _lds8(base, copies, wave_copies, exact):
++            out = []
++            for j in range_constexpr(copies):
++                wave_idx = (warp * copies + j) if exact else (j * NWAVES + warp)
++                wave_idx_c = (
++                    wave_idx
++                    if exact
++                    else (wave_idx < wave_copies).select(wave_idx, fx.Int32(0))
++                )
++                out.append(uniform(fx.Int32(base) + wave_idx_c * (WAVE * 16)))
++            return out
++
++        lds8_k = _lds8(K_BASE, K8, K_WAVE_COPIES, K_EXACT)
++        lds8_v = _lds8(V_BASE, V8, V_WAVE_COPIES, V_EXACT)
+         lim = uniform((context < t_end * TILE).select(context, t_end * TILE))
+ 
+         def load_phys(tile):
+@@ -360,21 +516,34 @@ def compile_tile_kernel(block_size, softmax_scale):
+             rows = lim - tile * TILE
+             rows = (rows < TILE).select(rows, TILE)
+ 
+-            def operand_loads(base, row, voffs, copies, lds8, stage_off):
++            def operand_loads(base, row, voffs, copies, wave_copies, exact, lds8, stage_off):
+                 # Clamped at 0 after the multiply: a min/max pair on rows becomes a
+                 # VALU v_med3.
+                 nrec = rows * row
+                 nrec = uniform((nrec > 0).select(nrec, 0))
+-                rs = cdna_raw_buffer_resource(
+-                    uniform64(base + zext(ptile) * (row * TILE)), nrec
+-                )
++                addr = uniform64(base + zext(ptile) * (row * TILE))
++                rs = cdna_raw_buffer_resource(addr, nrec)
+                 for j in range_constexpr(copies):
++                    if const_expr(exact):
++                        rs_j = rs
++                    else:
++                        wave_idx = j * NWAVES + warp
++                        # Spare copies (wave_idx >= wave_copies) reload copy 0 into copy 0's LDS
++                        # slot with the real bound: identical bytes, so the duplicate write is
++                        # benign (a zero-bound load would still write zeros over copy 0).
++                        rs_j = rs
+                     loads.append(
+-                        lambda j=j: load_kv_tile(rs, stage_off + lds8[j], voffs[j])
++                        lambda j=j, rs_j=rs_j: load_kv_tile(
++                            rs_j, stage_off + lds8[j], voffs[j]
++                        )
+                     )
+ 
+-            operand_loads(k_base, K_ROW, k_voff, K8, lds8_k, stage * K_STRIDE)
+-            operand_loads(v_base, V_ROW, v_voff, V8, lds8_v, stage * V_STRIDE)
++            operand_loads(
++                k_base, K_ROW, k_voff, K8, K_WAVE_COPIES, K_EXACT, lds8_k, stage * K_STRIDE
++            )
++            operand_loads(
++                v_base, V_ROW, v_voff, V8, V_WAVE_COPIES, V_EXACT, lds8_v, stage * V_STRIDE
++            )
+             return loads
+ 
+         def kv_tile_loads(tile, stage, ok):
+@@ -387,7 +556,7 @@ def compile_tile_kernel(block_size, softmax_scale):
+             rows_m1 = (left < TILE).select(left, TILE) - 1
+             loads = []
+ 
+-            def operand_loads(base, row, voffs, copies, lds_off):
++            def operand_loads(base, row, voffs, copies, wave_copies, exact, lds_off):
+                 addr = uniform64(
+                     base + zext(phys) * (block_size * row) + zext(row_idx * row)
+                 )
+@@ -396,14 +565,30 @@ def compile_tile_kernel(block_size, softmax_scale):
+                     fx.get_iter(ptr_buf_tensor(addr, num_records_bytes=fx.Int64(nrec)))
+                 )
+                 for j in range_constexpr(copies):
++                    if const_expr(exact):
++                        wave_idx_c = warp * copies + j
++                        rs_j = rs
++                    else:
++                        wave_idx = j * NWAVES + warp
++                        wave_idx_c = (wave_idx < wave_copies).select(
++                            wave_idx, fx.Int32(0)
++                        )
++                        # Spare copies (wave_idx >= wave_copies) reload copy 0 into copy 0's LDS
++                        # slot with the real bound: identical bytes, so the duplicate write is
++                        # benign (a zero-bound load would still write zeros over copy 0).
++                        rs_j = rs
+                     loads.append(
+-                        lambda j=j: load_kv_tile(
+-                            rs, lds_off + (warp * copies + j) * (WAVE * 16), voffs[j]
++                        lambda j=j, rs_j=rs_j, wave_idx_c=wave_idx_c: load_kv_tile(
++                            rs_j, lds_off + wave_idx_c * (WAVE * 16), voffs[j]
+                         )
+                     )
+ 
+-            operand_loads(k_base, K_ROW, k_voff, K8, K_BASE + stage * K_STRIDE)
+-            operand_loads(v_base, V_ROW, v_voff, V8, V_BASE + stage * V_STRIDE)
++            operand_loads(
++                k_base, K_ROW, k_voff, K8, K_WAVE_COPIES, K_EXACT, K_BASE + stage * K_STRIDE
++            )
++            operand_loads(
++                v_base, V_ROW, v_voff, V8, V_WAVE_COPIES, V_EXACT, V_BASE + stage * V_STRIDE
++            )
+             return loads
+ 
+         for s in range_constexpr(STAGES - 1):
+@@ -424,51 +609,104 @@ def compile_tile_kernel(block_size, softmax_scale):
+         # Loop-invariant LDS read offsets within a stage.
+         kq = l16 // 4
+         qq = l16 % 4
+-        # The swizzles see neither the chunk nor bits above 8 chunks of a K row,
+-        # so those become instruction immediates over 2 K and NB V bases.
++        # The swizzles see neither the chunk nor bits above 8 (4 for fp8) chunks
++        # of a K row, so those become instruction immediates over 2 K and NB V bases.
+         swz = k_swizzle(l16)
+         k_tok = ts * SLOT_TOKENS + l16
+-        k_lds = [
+-            K_BASE + k_tok * K_ROW + ((par * 4 + g) ^ swz) * 16
+-            for par in range_constexpr(2)
+-        ]
+-        k_imm = [
+-            [c * 16 * K_ROW + (kk // 2) * 128 for kk in range_constexpr(KK)]
+-            for c in range_constexpr(CH)
+-        ]
+-        vswz = v_swizzle(g * 4 + kq)
+-        v_tok = ts * SLOT_TOKENS + g * 4 + kq
+-        v_lds = [
+-            v_tok * V_ROW + ((nb * 2 + qq // 2) ^ vswz) * 16 + (qq % 2) * 8
+-            for nb in range_constexpr(NB)
+-        ]
+-        # V_BASE rides the immediates (a base plus a constant would cost LLVM a
+-        # third add per stage in the XOR bases).
+-        v_imm = [V_BASE + c * 16 * V_ROW for c in range_constexpr(CH)]
++        if const_expr(MX32):
++            swz32 = k_swizzle(n32)
++            k_lds = [
++                K_BASE + n32 * K_ROW + ((2 * h + p) ^ swz32) * 16
++                for p in range_constexpr(2)
++            ]
++            k_imm = [
++                [th * 32 * K_ROW + kk * 64 for kk in range_constexpr(D // 64)]
++                for th in range_constexpr(2)
++            ]
++            r = l16 >> 1
++            v_tok0 = ts * SLOT_TOKENS + (r // 4) * 8 + h * 4 + (r % 4)
++            vswz = v_swizzle(v_tok0)
++            v_lds = [
++                v_tok0 * V_ROW
++                + ((nb32 * 2 + (g & 1)) ^ vswz) * 16
++                + (l16 & 1) * 8
++                for nb32 in range_constexpr(NB32)
++            ]
++            v_imm = [V_BASE + b * 16 * V_ROW for b in range_constexpr(4)]
++        elif const_expr(IS_FP8):
++            k_lds = [
++                K_BASE + k_tok * K_ROW + ((par * 2 + g // 2) ^ swz) * 16 + (g % 2) * 8
++                for par in range_constexpr(2)
++            ]
++            k_imm = [
++                [c * 16 * K_ROW + (kk // 2) * 64 for kk in range_constexpr(KK)]
++                for c in range_constexpr(CH)
++            ]
++            r = l16 >> 1
++            v_tok = ts * SLOT_TOKENS + (r // 4) * 16 + g * 4 + (r % 4)
++            vswz = v_swizzle(v_tok)
++            v_lds = [
++                v_tok * V_ROW + (nb ^ vswz) * 16 + (l16 & 1) * 8
++                for nb in range_constexpr(NB)
++            ]
++            v_imm = [V_BASE + b * 32 * V_ROW for b in range_constexpr(CH // 2)]
++        else:
++            k_lds = [
++                K_BASE + k_tok * K_ROW + ((par * 4 + g) ^ swz) * 16
++                for par in range_constexpr(2)
++            ]
++            k_imm = [
++                [c * 16 * K_ROW + (kk // 2) * 128 for kk in range_constexpr(KK)]
++                for c in range_constexpr(CH)
++            ]
++            vswz = v_swizzle(g * 4 + kq)
++            v_tok = ts * SLOT_TOKENS + g * 4 + kq
++            v_lds = [
++                v_tok * V_ROW + ((nb * 2 + qq // 2) ^ vswz) * 16 + (qq % 2) * 8
++                for nb in range_constexpr(NB)
++            ]
++            # V_BASE rides the immediates (a base plus a constant would cost LLVM a
++            # third add per stage in the XOR bases).
++            v_imm = [V_BASE + c * 16 * V_ROW for c in range_constexpr(CH)]
+         # K stages {0, 1} read from k_lds, {2, 3} from k_lds_hi.
+         k_lds_hi = [b + 2 * K_STRIDE for b in k_lds]
+         # The K bases sit at or above 64 KiB: a known constant there makes LLVM fold
+         # base + offset into values too wide for the 16-bit DS field, one VGPR each
+         # (+4 to +14 VGPRs, 0.5% slower). The asm hides the constant once per task;
+-        # the mask restores the 16-byte alignment it hides (without it K reads split
+-        # into ds_read2_b64, an address add each).
+-        k_lds_hi = [opaque(b) & fx.Int32(-16) for b in k_lds_hi]
+-        k_lds = [opaque(b) & fx.Int32(-16) for b in k_lds]
+-
+-        # Raw-score state [m (M), l (M), O (M * NB)]: m is a row-uniform reference,
+-        # held negated and scaled (-m_raw * scale_log2, the exp2 addend); NREF_UNSET
+-        # marks a row with no reference yet: every finite score then exponentiates
+-        # to inf, which the tile-sum test catches. l is per lane.
+-        init = (
+-            [fx.Float32(NREF_UNSET)] * M
+-            + [zero] * M
+-            + [fx.full(4, 0.0, fx.Float32) for _ in range_constexpr(M * NB)]
+-        )
+-        limit = [context - valid + queries[m] for m in range_constexpr(M)]
++        # the mask restores the 16-byte (8-byte for fp8) alignment it hides.
++        k_align = -8 if (IS_FP8 and not MX32) else -16
++        k_lds_hi = [opaque(b) & fx.Int32(k_align) for b in k_lds_hi]
++        k_lds = [opaque(b) & fx.Int32(k_align) for b in k_lds]
++
++        # Raw-score state [m, l, O]: m is a row-uniform reference,
++        # held negated and scaled (-m_raw * eff_scale_log2, the exp2 addend);
++        # NREF_UNSET marks a row with no reference yet: every finite score then
++        # exponentiates to inf, which the tile-sum test catches. l is per lane.
++        if const_expr(MX32):
++            init = [fx.Float32(NREF_UNSET), fx.full(16, 0.0, fx.Float32)] + [
++                fx.full(16, 0.0, fx.Float32) for _ in range_constexpr(NB32)
++            ]
++            limit_lane = context - valid + (rb * M + (n32 // 16))
++        else:
++            init = (
++                [fx.Float32(NREF_UNSET)] * M
++                + [zero] * M
++                + [fx.full(4, 0.0, fx.Float32) for _ in range_constexpr(M * NB)]
++            )
++            limit = [context - valid + queries[m] for m in range_constexpr(M)]
+ 
+         def rescale(st, lmax):
+             """Move each row's reference m to its max over the row's lanes; scale l
+             and O by alpha = exp2(old - new)."""
++            if const_expr(MX32):
++                ms_old = -st[0]
++                ms_new = fx.maxnumf(ms_old, lmax[0] * eff_scale_log2)
++                alpha = fx.Float32(fx.exp2(ms_old - ms_new, fastmath="fast"))
++                m_new = -ms_new
++                alpha_b = fx.full(16, alpha, fx.Float32)
++                return [m_new, st[1] * alpha_b] + [
++                    st[2 + nb32] * alpha_b for nb32 in range_constexpr(NB32)
++                ]
+             out_m = []
+             out_l = []
+             out_o = []
+@@ -479,7 +717,7 @@ def compile_tile_kernel(block_size, softmax_scale):
+                         rmax, fx.Float32(fx.gpu.shuffle_xor(rmax, sh, WAVE))
+                     )
+                 ms_old = -st[m]
+-                ms_new = fx.maxnumf(ms_old, rmax * fx.Float32(scale_log2))
++                ms_new = fx.maxnumf(ms_old, rmax * eff_scale_log2)
+                 alpha = fx.Float32(fx.exp2(ms_old - ms_new, fastmath="fast"))
+                 m_new = -ms_new
+                 out_m.append(m_new)
+@@ -491,27 +729,55 @@ def compile_tile_kernel(block_size, softmax_scale):
+             return out_m + out_l + out_o
+ 
+         def stage_bases(stage):
+-            """The K (2) and V (NB) LDS read bases of a stage."""
++            """The K (2) and V (NB or NB32) LDS read bases of a stage."""
+             if const_expr(isinstance(stage, int)):
+                 # A compile-time stage: resident bases, the stage rides the DS
+                 # immediates. V: one base per nb serves every stage; K: one base per
+-                # (par, stage // 2), 8 V + 4 K loop-invariant VGPRs.
++                # (par, stage // 2), 8 V (or 4 for mx32) + 4 K loop-invariant VGPRs.
+                 half = stage // 2
+                 ko = (stage - 2 * half) * K_STRIDE
+                 return [b + ko for b in (k_lds_hi if half else k_lds)], [
+                     b + stage * V_STRIDE for b in v_lds
+                 ]
+-            # (b + off) ^ c == (b ^ c) + off: off has no bits below 8 KiB, c only
+-            # bits 5-7 (V) or 6 (K).
++            # (b + off) ^ c == (b ^ c) + off: off has no bits below 8 KiB (4 KiB
++            # for fp8 K), c only bits 4-7.
+             kb0 = stage * K_STRIDE + k_lds[0]
+             vb0 = stage * V_STRIDE + v_lds[0]
+-            return [kb0, kb0 ^ 64], [
+-                vb0 if nb == 0 else vb0 ^ (32 * nb) for nb in range_constexpr(NB)
++            k_xor = 16 if MX32 else (32 if IS_FP8 else 64)
++            v_step = 32 if MX32 else (16 if IS_FP8 else 32)
++            v_count = NB32 if MX32 else NB
++            return [kb0, kb0 ^ k_xor], [
++                vb0 if nb == 0 else vb0 ^ (v_step * nb) for nb in range_constexpr(v_count)
+             ]
+ 
+         mma_atom = fx.make_mma_atom(
+             fx.rocdl.MFMA(16, 16, 32, fx.BFloat16)
+         )  # v_mfma_f32_16x16x32_bf16
++        if const_expr(MX32):
++            mma_f8_32 = fx.make_mma_atom(
++                fx.rocdl.cdna4.MFMA_Scale(32, 32, 64, fx.Float8E4M3FN)
++            )
++            neutral_e8m0 = fx.Int32(0x7F7F7F7F)
++            # Constant all-ones e4m3 (1.0 = 0x38) operand for row-sum l on the matrix core.
++            ones_fp8 = _pin(fx.full(8, fx.Int32(0x38383838), fx.Int32))
++
++            def mfma_fp8_32(acc, a, b, scale_a=neutral_e8m0, scale_b=neutral_e8m0):
++                a_frag = fx.make_rmem_tensor(8, fx.Int32)
++                a_frag.store(fx.Vector(a))
++                b_frag = fx.make_rmem_tensor(8, fx.Int32)
++                b_frag.store(fx.Vector(b))
++                c_frag = fx.make_rmem_tensor(16, fx.Float32)
++                c_frag.store(fx.Vector(acc))
++                fx.gemm(
++                    mma_f8_32,
++                    c_frag,
++                    a_frag,
++                    b_frag,
++                    c_frag,
++                    scale_a=scale_a,
++                    scale_b=scale_b,
++                )
++                return fx.Vector(c_frag.load())
+ 
+         def frag(value, dtype):
+             """A register fragment holding value, as fx.gemm takes its operands; the
+@@ -520,13 +786,129 @@ def compile_tile_kernel(block_size, softmax_scale):
+             t.store(fx.Vector(value))
+             return t
+ 
+-        def qk_scores(stage):
++        def qk_scores(stage, k_override=None):
+             """S = K Q^T for a stage: lane (g, l16) of chunk c holds token
+-            16c + 4g + i, row l16."""
++            16c + 4g + i, row l16 (or for mx32, lane (h, n32) holds
++            D[8j + 4h + k][n32] per 32-token half)."""
+             k_stage, _ = stage_bases(stage)
++            if const_expr(MX32):
++                def k_chunk32(th, kk):
++                    c0 = fx.ptr_load(
++                        fx.recast_iter(
++                            shared_ptr(fx.Int32),
++                            fx.add_offset(
++                                lds, fx.make_int_tuple(k_stage[0] + k_imm[th][kk])
++                            ),
++                        ),
++                        result_type=fx.Vector.make_type(4, fx.Int32),
++                    )
++                    c1 = fx.ptr_load(
++                        fx.recast_iter(
++                            shared_ptr(fx.Int32),
++                            fx.add_offset(
++                                lds, fx.make_int_tuple(k_stage[1] + k_imm[th][kk])
++                            ),
++                        ),
++                        result_type=fx.Vector.make_type(4, fx.Int32),
++                    )
++                    return fx.Vector.from_elements(
++                        [c0[i] for i in range_constexpr(4)]
++                        + [c1[i] for i in range_constexpr(4)],
++                        dtype=fx.Int32,
++                    )
++
++                n_kk = D // 64
++                if const_expr(abl_noqk):
++                    s_halves = []
++                    for th in range_constexpr(2):
++                        acc = fx.Vector.from_elements(
++                            [fx.Int32(0) for _ in range_constexpr(8)], dtype=fx.Int32
++                        )
++                        for kk in range_constexpr(n_kk):
++                            k_cur = (
++                                k_override
++                                if const_expr(k_override is not None)
++                                else k_chunk32(th, kk)
++                            )
++                            acc = fx.Vector.from_elements(
++                                [
++                                    acc[w] ^ k_cur[w] ^ q_ops[kk][w]
++                                    for w in range_constexpr(8)
++                                ],
++                                dtype=fx.Int32,
++                            )
++                        s_halves.append(
++                            fx.Vector.from_elements(
++                                [
++                                    (
++                                        (acc[i % 8] & fx.Int32(0x007FFFFF))
++                                        | fx.Int32(0x3F000000)
++                                    ).bitcast(fx.Float32)
++                                    for i in range_constexpr(16)
++                                ],
++                                dtype=fx.Float32,
++                            )
++                        )
++                    return s_halves
++
++                s_halves = []
++                k_cur = (
++                    k_override
++                    if const_expr(k_override is not None)
++                    else k_chunk32(0, 0)
++                )
++                for th in range_constexpr(2):
++                    s_acc = fx.full(16, 0.0, fx.Float32)
++                    for kk in range_constexpr(n_kk):
++                        if const_expr(k_override is None):
++                            if const_expr(kk + 1 < n_kk):
++                                k_next = k_chunk32(th, kk + 1)
++                            elif const_expr(th == 0):
++                                k_next = k_chunk32(1, 0)
++                            else:
++                                k_next = None
++                        else:
++                            k_next = k_override
++                        s_acc = mfma_fp8_32(s_acc, k_cur, q_ops[kk])
++                        k_cur = k_next
++                    s_halves.append(s_acc)
++                return s_halves
++
+             s_acc = [[None] * CH for _ in range_constexpr(M)]
+ 
+             def read_k(c):
++                if const_expr(IS_FP8):
++                    unit_f32 = fx.Float32(1.0)
++                    ops = []
++                    for kk in range_constexpr(KK):
++                        words = fx.ptr_load(
++                            fx.recast_iter(
++                                shared_ptr(fx.Int32),
++                                fx.add_offset(
++                                    lds,
++                                    fx.make_int_tuple(k_stage[kk % 2] + k_imm[c][kk]),
++                                ),
++                            ),
++                            result_type=fx.Vector.make_type(2, fx.Int32),
++                        )
++                        i32s = []
++                        for w in range_constexpr(2):
++                            for hi in (False, True):
++                                pr = fx.Vector(
++                                    fx.rocdl.cvt_scalef32_pk_bf16_fp8(
++                                        T.vec(2, T.bf16),
++                                        words[w].ir_value(),
++                                        unit_f32.ir_value(),
++                                        hi,
++                                    )
++                                )
++                                i32s.append(pr.bitcast(fx.Int32)[0])
++                        ops.append(
++                            fx.Vector.from_elements(i32s, dtype=fx.Int32).bitcast(
++                                fx.BFloat16
++                            )
++                        )
++                    return ops
+                 return [
+                     fx.ptr_load(
+                         fx.recast_iter(
+@@ -565,6 +947,90 @@ def compile_tile_kernel(block_size, softmax_scale):
+         def online_softmax(it, s_flat, state, masked, loads):
+             """Online softmax of one tile's scores: (state with O rescaled, P).
+             loads: the DMA thunks to issue after the exp2 of each score index."""
++            if const_expr(MX32):
++                if const_expr(abl_nosoftmax):
++                    if const_expr(loads is not None):
++                        for k in sorted(loads.keys()):
++                            for load in loads[k]:
++                                load()
++                    st = list(state)
++                    s0 = s_flat[0].bitcast(fx.Int32)
++                    s1 = s_flat[1].bitcast(fx.Int32)
++                    p_words = [s0[j] ^ s1[j] for j in range_constexpr(8)]
++                    p_op = fx.Vector.from_elements(p_words, dtype=fx.Int32)
++                    return st, [(p_op, neutral_e8m0)]
++                lane_tok = it * TILE + 4 * h
++                vals = []
++                for th in range_constexpr(2):
++                    for j in range_constexpr(4):
++                        for k in range_constexpr(4):
++                            v = fx.Float32(s_flat[th][j * 4 + k])
++                            if const_expr(masked):
++                                rel = limit_lane - lane_tok
++                                tok_off = fx.Int32(th * 32 + 8 * j + k)
++                                keep = tok_off <= rel
++                                v = keep.select(v, neg_inf)
++                            vals.append(v)
++                lane_mx = vals[0]
++                for v in vals[1:]:
++                    lane_mx = fx.maxnumf(lane_mx, v)
++                rm = _row_max2_h(lane_mx)
++                row_valid = rm > neg_inf
++
++                st = list(state)
++                rm_exp = row_valid.select(fx.fma(rm, eff_scale_log2, st[0]), zero)
++                over = row_valid & (
++                    (st[0] >= fx.Float32(NREF_UNSET))
++                    | (rm_exp > fx.Float32(MX_RESCALE_LOG2))
++                )
++                if any_lane(over):
++                    st = rescale(st, [rm])
++
++                def exp_scores_mx(nref, hk=None):
++                    x_safe = row_valid.select(fx.fma(rm, eff_scale_log2, nref), zero)
++                    t = x_safe.to(fx.Int32)
++                    floor_i = t - (t.to(fx.Float32) > x_safe).select(
++                        fx.Int32(1), fx.Int32(0)
++                    )
++                    s = floor_i + fx.Int32(120)
++                    s = (s < fx.Int32(1)).select(fx.Int32(1), s)
++                    s = (s > fx.Int32(254)).select(fx.Int32(254), s)
++                    s = row_valid.select(s, fx.Int32(127))
++                    offset = nref + (fx.Int32(127) - s).to(fx.Float32)
++                    # Scalar FMAs: packed FP32 (v_pk_fma_f32) stalled hundreds of cycles beside
++                    # the sibling wave's MFMAs (ATT, v2 / v3), as the non-MX path's
++                    # no_packed_fp32_attrs anticipates.
++                    p = []
++                    for v in vals:
++                        e = fx.Float32(
++                            fx.exp2(fx.fma(v, eff_scale_log2, offset), fastmath="fast")
++                        )
++                        p.append(e)
++                        if const_expr(hk is not None):
++                            for load in hk.get(len(p) - 1, []):
++                                load()
++                    return p, s
++
++                p, s = exp_scores_mx(st[0], loads)
++                p_words = []
++                for j in range_constexpr(8):
++                    lo = fx.rocdl.cvt_pk_fp8_f32(
++                        T.i32,
++                        p[4 * j + 0],
++                        p[4 * j + 1],
++                        llvm.mlir_undef(T.i32),
++                        False,
++                    )
++                    p_words.append(
++                        fx.Int32(
++                            fx.rocdl.cvt_pk_fp8_f32(
++                                T.i32, p[4 * j + 2], p[4 * j + 3], lo, True
++                            )
++                        )
++                    )
++                p_op = fx.Vector.from_elements(p_words, dtype=fx.Int32)
++                return st, [(p_op, s)]
++
+             lane_tok = it * TILE + ts * SLOT_TOKENS + g * 4
+             scores = []
+             for m in range_constexpr(M):
+@@ -588,7 +1054,7 @@ def compile_tile_kernel(block_size, softmax_scale):
+                     for v in scores[m]:
+                         e = fx.Float32(
+                             fx.exp2(
+-                                fx.fma(v, fx.Float32(scale_log2), nrefs[m]),
++                                fx.fma(v, eff_scale_log2, nrefs[m]),
+                                 fastmath="fast",
+                             )
+                         )
+@@ -637,8 +1103,42 @@ def compile_tile_kernel(block_size, softmax_scale):
+ 
+         def read_v(stage, nb):
+             """V block nb of every chunk, transposed: lane j holds dim j of tokens
+-            4g + k, k = 0..3."""
++            4g + k, k = 0..3 (or for mx32, 32-dim block nb32 across 64 tokens)."""
+             _, v_stage = stage_bases(stage)
++            if const_expr(MX32):
++                words = []
++                for b in range_constexpr(4):
++                    v_ptr = fx.to_llvm_ptr(
++                        fx.recast_iter(
++                            shared_ptr(fx.Int32),
++                            fx.add_offset(
++                                lds, fx.make_int_tuple(v_stage[nb] + v_imm[b])
++                            ),
++                        )
++                    )
++                    raw = fx.rocdl.ds_read_tr8_b64(
++                        fx.Vector.make_type(2, fx.Int32), v_ptr
++                    ).result
++                    v = fx.Vector(raw)
++                    words.append(v[0])
++                    words.append(v[1])
++                return fx.Vector.from_elements(words, dtype=fx.Int32)
++            if const_expr(IS_FP8):
++                parts = []
++                for b in range_constexpr(CH // 2):
++                    v_ptr = fx.to_llvm_ptr(
++                        fx.recast_iter(
++                            shared_ptr(fx.Int32),
++                            fx.add_offset(
++                                lds, fx.make_int_tuple(v_stage[nb] + v_imm[b])
++                            ),
++                        )
++                    )
++                    raw = fx.rocdl.ds_read_tr8_b64(
++                        fx.Vector.make_type(2, fx.Int32), v_ptr
++                    ).result
++                    parts.append(fx.Vector(raw))
++                return parts
+             parts = []
+             for c in range_constexpr(CH):
+                 v_reg = fx.make_rmem_tensor(v_tr_layout, fx.BFloat16)
+@@ -650,20 +1150,96 @@ def compile_tile_kernel(block_size, softmax_scale):
+                 parts.append(fx.Vector(v_reg.load()))
+             return parts
+ 
+-        def pv_accumulate(stage, p_flat, st):
++        def pv_accumulate(stage, p_flat, st, v_override=None):
+             """O += P V for a stage."""
++            if const_expr(MX32):
++                l_acc = st[1]
++                o_acc = [st[2 + nb32] for nb32 in range_constexpr(NB32)]
++                p_op, p_scale = p_flat[0]
++                v_cur = (
++                    v_override
++                    if const_expr(v_override is not None)
++                    else read_v(stage, 0)
++                )
++                for nb32 in range_constexpr(NB32):
++                    v_op = v_cur
++                    if const_expr(v_override is None):
++                        v_cur = read_v(stage, nb32 + 1) if nb32 + 1 < NB32 else None
++                    if const_expr(abl_nopv):
++                        o_i32 = o_acc[nb32].bitcast(fx.Int32)
++                        o_acc[nb32] = fx.Vector.from_elements(
++                            [
++                                o_i32[i]
++                                ^ v_op[i % 8]
++                                ^ p_op[i % 8]
++                                ^ (p_scale if i == 0 else fx.Int32(0))
++                                for i in range_constexpr(16)
++                            ],
++                            dtype=fx.Int32,
++                        ).bitcast(fx.Float32)
++                    else:
++                        o_acc[nb32] = mfma_fp8_32(
++                            o_acc[nb32],
++                            v_op,
++                            p_op,
++                            scale_a=neutral_e8m0,
++                            scale_b=p_scale,
++                        )
++                if const_expr(abl_nopv):
++                    l_i32 = l_acc.bitcast(fx.Int32)
++                    l_acc = fx.Vector.from_elements(
++                        [
++                            l_i32[i]
++                            ^ ones_fp8[i % 8]
++                            ^ p_op[i % 8]
++                            ^ (p_scale if i == 0 else fx.Int32(0))
++                            for i in range_constexpr(16)
++                        ],
++                        dtype=fx.Int32,
++                    ).bitcast(fx.Float32)
++                else:
++                    l_acc = mfma_fp8_32(
++                        l_acc,
++                        ones_fp8,
++                        p_op,
++                        scale_a=neutral_e8m0,
++                        scale_b=p_scale,
++                    )
++                return [st[0], l_acc] + o_acc
++
+             pairs = CH // 2
+             o_acc = [
+                 [st[2 * M + m * NB + nb] for nb in range_constexpr(NB)]
+                 for m in range_constexpr(M)
+             ]
+             v_cur = read_v(stage, 0)
++            unit_f32 = fx.Float32(1.0)
+             for nb in range_constexpr(NB):
+                 parts = v_cur
+                 v_cur = read_v(stage, nb + 1) if nb + 1 < NB else None
+-                for m in range_constexpr(M):
++                if const_expr(IS_FP8):
++                    v_ops = []
+                     for j in range_constexpr(pairs):
+-                        v_op = fx.Vector.from_elements(
++                        i32s = []
++                        for c in range_constexpr(2):
++                            for hi in (False, True):
++                                pr = fx.Vector(
++                                    fx.rocdl.cvt_scalef32_pk_bf16_fp8(
++                                        T.vec(2, T.bf16),
++                                        parts[j][c].ir_value(),
++                                        unit_f32.ir_value(),
++                                        hi,
++                                    )
++                                )
++                                i32s.append(pr.bitcast(fx.Int32)[0])
++                        v_ops.append(
++                            fx.Vector.from_elements(i32s, dtype=fx.Int32).bitcast(
++                                fx.BFloat16
++                            )
++                        )
++                else:
++                    v_ops = [
++                        fx.Vector.from_elements(
+                             [
+                                 parts[2 * j + c][i]
+                                 for c in range_constexpr(2)
+@@ -671,11 +1247,15 @@ def compile_tile_kernel(block_size, softmax_scale):
+                             ],
+                             dtype=fx.BFloat16,
+                         )
++                        for j in range_constexpr(pairs)
++                    ]
++                for m in range_constexpr(M):
++                    for j in range_constexpr(pairs):
+                         o_frag = frag(o_acc[m][nb], fx.Float32)
+                         fx.gemm(
+                             mma_atom,
+                             o_frag,
+-                            frag(v_op, fx.BFloat16),
++                            frag(v_ops[j], fx.BFloat16),
+                             frag(p_flat[m * pairs + j], fx.BFloat16),
+                             o_frag,
+                         )
+@@ -686,7 +1266,25 @@ def compile_tile_kernel(block_size, softmax_scale):
+ 
+         def schedule_pv_qk():
+             """One MFMA wave a SIMD: keep the PV and QK LDS reads LDS_READ_LEAD MFMAs ahead."""
+-            n_ds = (NB + KK) * CH
++            if const_expr(MX32):
++                # QK of the next tile first (its scores land while the PV MFMAs run, so
++                # the next softmax does not wait on them), then PV + the l MFMA. K: 2
++                # b128 reads a QK MFMA, V^T: 4 tr8 reads a PV MFMA, issued under the
++                # last QK MFMAs.
++                n_qk = 2 * (D // 64)
++                fx.rocdl.sched_dsrd(6)
++                for i in range_constexpr(n_qk):
++                    fx.rocdl.sched_mfma(1)
++                    if const_expr(i < 3):
++                        fx.rocdl.sched_dsrd(2)
++                    elif const_expr(i < n_qk):
++                        fx.rocdl.sched_dsrd(4)
++                for i in range_constexpr(NB32 + 1):
++                    fx.rocdl.sched_mfma(1)
++                    if const_expr(i == 0):
++                        fx.rocdl.sched_dsrd(4)
++                return
++            n_ds = (NB * (CH // 2) + KK * CH) if IS_FP8 else ((NB + KK) * CH)
+             n_mfma = M * NB * (CH // 2) + M * KK * CH
+             fx.rocdl.sched_dsrd(LDS_READ_LEAD)
+             for _ in range_constexpr(n_ds - LDS_READ_LEAD):
+@@ -697,7 +1295,7 @@ def compile_tile_kernel(block_size, softmax_scale):
+         def smod(x):
+             return x & (STAGES - 1)
+ 
+-        def stagger_step(it, carry, masked, srel=None):
++        def stagger_step(it, carry, masked, srel=None, k_preload=None, v_preload=None):
+             """One tile of the pipeline: online_softmax of tile it (issuing a later
+             tile's DMA), then pv_accumulate of tile it and qk_scores of tile it + 1.
+ 
+@@ -709,23 +1307,30 @@ def compile_tile_kernel(block_size, softmax_scale):
+             read stages are Python ints (the unrolled loop)."""
+             rel = it - t_begin
+             state = carry[:STATE]
+-            s_flat = carry[STATE : STATE + M * CH]
++            s_flat = carry[STATE : STATE + S_COUNT]
+ 
+             # Group 0's softmax runs beside group 1's PV of tile it - 1, so it fills
+             # tile it - 2's stage.
+             xt = it + (LEAD - 1) + grp
+-            loads = kv_tile_loads_lean(
+-                xt, smod(rel + (LEAD - 1) + grp), fx.Int32(carry[STATE + M * CH])
++            loads = (
++                []
++                if const_expr(abl_nodma)
++                else kv_tile_loads_lean(
++                    xt, smod(rel + (LEAD - 1) + grp), fx.Int32(carry[STATE + S_COUNT])
++                )
+             )
+             # Next step's table entry, read now and carried: no SMEM wait in either phase.
+             phys_next = load_phys(xt + 1)
+             at_score = {}
+-            for at, load in zip(DMA_AFTER_EXP, loads):
++            for at, load in zip(dma_after_exp, loads):
+                 at_score.setdefault(at, []).append(load)
+             st, p_flat = online_softmax(it, s_flat, state, masked, at_score)
+-            p_flat = [_pin(p) for p in p_flat]
+-            sums = _pin(fx.Vector.from_elements(st[M : 2 * M], dtype=fx.Float32))
+-            st = st[:M] + [sums[m] for m in range_constexpr(M)] + st[2 * M :]
++            if const_expr(MX32):
++                p_flat = [(_pin(p_op), p_scale) for p_op, p_scale in p_flat]
++            else:
++                p_flat = [_pin(p) for p in p_flat]
++                sums = _pin(fx.Vector.from_elements(st[M : 2 * M], dtype=fx.Float32))
++                st = st[:M] + [sums[m] for m in range_constexpr(M)] + st[2 * M :]
+             # Group 0: its share of tile it + 1 has landed (tile it + 2's, just
+             # issued, may be in flight). Group 1 needs only the end-of-step wait;
+             # this one (its tile it + 2 share, issued a step ago) is free and saves
+@@ -737,10 +1342,28 @@ def compile_tile_kernel(block_size, softmax_scale):
+             # The wave in its MFMA phase wins issue over the sibling's softmax.
+             set_priority(1)
+             # The last tile's lookahead QK reads a stale stage; it is unused.
+-            state = pv_accumulate(
+-                smod(rel) if srel is None else srel % STAGES, p_flat, st
+-            )
+-            s_next = qk_scores(smod(rel + 1) if srel is None else (srel + 1) % STAGES)
++            if const_expr(MX32):
++                s_next = qk_scores(
++                    smod(rel + 1) if srel is None else (srel + 1) % STAGES,
++                    k_override=k_preload,
++                )
++                state = pv_accumulate(
++                    smod(rel) if srel is None else srel % STAGES,
++                    p_flat,
++                    st,
++                    v_override=v_preload,
++                )
++            else:
++                state = pv_accumulate(
++                    smod(rel) if srel is None else srel % STAGES,
++                    p_flat,
++                    st,
++                    v_override=v_preload,
++                )
++                s_next = qk_scores(
++                    smod(rel + 1) if srel is None else (srel + 1) % STAGES,
++                    k_override=k_preload,
++                )
+             schedule_pv_qk()
+             set_priority(0)
+             # Group 1: its share of tile it + 2 has landed (tile it + 3's, just
+@@ -759,20 +1382,72 @@ def compile_tile_kernel(block_size, softmax_scale):
+         def epilogue(final):
+             """Normalize O by l and store it: unsplit blocks as bf16 rows of out,
+             split ones as FP32 partials with m and l."""
+-            m_fin = [
+-                (final[m] < fx.Float32(NREF_UNSET)).select(-final[m], neg_inf)
+-                for m in range_constexpr(M)
+-            ]
+-            l_fin = []
+-            for m in range_constexpr(M):
+-                lr = final[M + m]
+-                for sh in (16, 32):
+-                    lr = lr + fx.Float32(fx.gpu.shuffle_xor(lr, sh, WAVE))
+-                l_fin.append(lr)
+-            o_fin = [
+-                [final[2 * M + m * NB + nb] for nb in range_constexpr(NB)]
+-                for m in range_constexpr(M)
+-            ]
++            if const_expr(MX32):
++                m_row = (final[0] < fx.Float32(NREF_UNSET)).select(-final[0], neg_inf)
++                l_row = fx.Float32(final[1][0])
++                m_swap = fx.Float32(fx.gpu.shuffle_xor(m_row, 16, WAVE))
++                l_swap = fx.Float32(fx.gpu.shuffle_xor(l_row, 16, WAVE))
++                is_m1 = (g & 1) != 0
++                m_fin = [is_m1.select(m_swap, m_row), is_m1.select(m_row, m_swap)]
++                l_fin = [is_m1.select(l_swap, l_row), is_m1.select(l_row, l_swap)]
++                o_fin = [[None] * NB for _ in range_constexpr(M)]
++                wave_o_base = warp * (32 * 32 * 4)
++                for nb32 in range_constexpr(NB32):
++                    o_vec = final[2 + nb32]
++                    for j in range_constexpr(4):
++                        fx.ptr_store(
++                            fx.Vector.from_elements(
++                                [o_vec[j * 4 + k] for k in range_constexpr(4)],
++                                dtype=fx.Float32,
++                            ),
++                            fx.recast_iter(
++                                shared_ptr(fx.Float32),
++                                fx.add_offset(
++                                    lds,
++                                    fx.make_int_tuple(
++                                        wave_o_base
++                                        + (n32 * 32 + ((j * 2 + h) ^ (n32 & 7)) * 4)
++                                        * 4
++                                    ),
++                                ),
++                            ),
++                        )
++                    fx.rocdl.s_waitcnt(lgkmcnt=0)
++                    for m in range_constexpr(M):
++                        row32 = m * 16 + l16
++                        for sub in range_constexpr(2):
++                            o_fin[m][nb32 * 2 + sub] = fx.ptr_load(
++                                fx.recast_iter(
++                                    shared_ptr(fx.Float32),
++                                    fx.add_offset(
++                                        lds,
++                                        fx.make_int_tuple(
++                                            wave_o_base
++                                            + (
++                                                row32 * 32
++                                                + ((sub * 4 + g) ^ (row32 & 7)) * 4
++                                            )
++                                            * 4
++                                        ),
++                                    ),
++                                ),
++                                result_type=fx.Vector.make_type(4, fx.Float32),
++                            )
++            else:
++                m_fin = [
++                    (final[m] < fx.Float32(NREF_UNSET)).select(-final[m], neg_inf)
++                    for m in range_constexpr(M)
++                ]
++                l_fin = []
++                for m in range_constexpr(M):
++                    lr = final[M + m]
++                    for sh in (16, 32):
++                        lr = lr + fx.Float32(fx.gpu.shuffle_xor(lr, sh, WAVE))
++                    l_fin.append(lr)
++                o_fin = [
++                    [final[2 * M + m * NB + nb] for nb in range_constexpr(NB)]
++                    for m in range_constexpr(M)
++                ]
+ 
+             partial = slot
+             rinfo = fx.ptr_load(
+@@ -824,7 +1499,11 @@ def compile_tile_kernel(block_size, softmax_scale):
+                     w = fx.Float32(fx.exp2(mm - safe, fastmath="fast"))
+                     lt = l_fin[m] * w
+                     inv = (lt > zero).select(fx.Float32(_rcp(lt)), zero)
+-                    wb = fx.full(4, w * inv, fx.Float32)
++                    wb = fx.full(
++                        4,
++                        (w * inv * v_descale_f32) if IS_FP8 else (w * inv),
++                        fx.Float32,
++                    )
+                     row = queries[m] * GQA + l16
+                     if const_expr(fp32_part):
+                         for nb in range_constexpr(NB):
+@@ -893,10 +1572,11 @@ def compile_tile_kernel(block_size, softmax_scale):
+                 it_i = fx.Int32(tile_i)
+                 rel_i = it_i - t_begin
+                 xt_i = it_i + (LEAD - 1) + grp
+-                for load in kv_tile_loads(
+-                    xt_i, smod(rel_i + (LEAD - 1) + grp), xt_i < t_end
+-                ):
+-                    load()
++                if not const_expr(abl_nodma):
++                    for load in kv_tile_loads(
++                        xt_i, smod(rel_i + (LEAD - 1) + grp), xt_i < t_end
++                    ):
++                        load()
+                 fx.rocdl.s_waitcnt(vmcnt=TILE_LOADS)
+                 gpu.barrier()
+                 fx.rocdl.s_waitcnt(vmcnt=TILE_LOADS)
+@@ -926,6 +1606,31 @@ def compile_tile_kernel(block_size, softmax_scale):
+             if grp == 1:
+                 fx.rocdl.s_waitcnt(vmcnt=TILE_LOADS)
+             gpu.barrier()
++            if const_expr(abl_nokv_lds):
++                k_stage0, _ = stage_bases(0)
++                kc0 = fx.ptr_load(
++                    fx.recast_iter(
++                        shared_ptr(fx.Int32),
++                        fx.add_offset(lds, fx.make_int_tuple(k_stage0[0] + k_imm[0][0])),
++                    ),
++                    result_type=fx.Vector.make_type(4, fx.Int32),
++                )
++                kc1 = fx.ptr_load(
++                    fx.recast_iter(
++                        shared_ptr(fx.Int32),
++                        fx.add_offset(lds, fx.make_int_tuple(k_stage0[1] + k_imm[0][0])),
++                    ),
++                    result_type=fx.Vector.make_type(4, fx.Int32),
++                )
++                k_preload = fx.Vector.from_elements(
++                    [kc0[i] for i in range_constexpr(4)]
++                    + [kc1[i] for i in range_constexpr(4)],
++                    dtype=fx.Int32,
++                )
++                v_preload = read_v(0, 0)
++            else:
++                k_preload = None
++                v_preload = None
+             carry = list(init) + list(s0)
+             carry.append(load_phys(fx.Int32(t_begin + (LEAD - 1) + grp)))
+             # Loops on i32 bounds: a scalar compare (an index induction variable
+@@ -935,11 +1640,30 @@ def compile_tile_kernel(block_size, softmax_scale):
+             t_four = t_begin + ((t_split - t_begin) & ~3)
+             for tile_i in range(t_begin, t_four, 4):
+                 for s4 in range_constexpr(4):
+-                    carry = stagger_step(fx.Int32(tile_i) + s4, carry, False, s4)
++                    carry = stagger_step(
++                        fx.Int32(tile_i) + s4,
++                        carry,
++                        False,
++                        s4,
++                        k_preload=k_preload,
++                        v_preload=v_preload,
++                    )
+             for tile_i in range(t_four, t_split, 1):
+-                carry = stagger_step(fx.Int32(tile_i), carry, False)
++                carry = stagger_step(
++                    fx.Int32(tile_i),
++                    carry,
++                    False,
++                    k_preload=k_preload,
++                    v_preload=v_preload,
++                )
+             for tile_i in range(t_split, t_end, 1):
+-                carry = stagger_step(fx.Int32(tile_i), carry, True)
++                carry = stagger_step(
++                    fx.Int32(tile_i),
++                    carry,
++                    True,
++                    k_preload=k_preload,
++                    v_preload=v_preload,
++                )
+             final = carry[:STATE]
+             if grp == 0:
+                 gpu.barrier()
+@@ -971,6 +1695,8 @@ def compile_tile_kernel(block_size, softmax_scale):
+         reduce_ptr: fx.Pointer,
+         ticket_ptr: fx.Pointer,
+         n_ctas: fx.Int32,
++        k_descale_ptr: fx.Pointer,
++        v_descale_ptr: fx.Pointer,
+     ):
+         # Persistent CTAs: CTA b runs task b, then takes tickets (an atomic counter
+         # zeroed by the plan) for tasks n_ctas, n_ctas + 1, ..., so
+@@ -1010,6 +1736,8 @@ def compile_tile_kernel(block_size, softmax_scale):
+                     value_cache_ptr,
+                     block_tables_ptr,
+                     query_map_ptr,
++                    k_descale_ptr,
++                    v_descale_ptr,
+                     max_blocks_per_seq,
+                     stride_q_row,
+                     stride_q_head,
+@@ -1051,8 +1779,11 @@ def compile_tile_kernel(block_size, softmax_scale):
+         reduce_info: fx.Pointer,
+         ticket: fx.Pointer,
+         n_ctas: fx.Int32,
++        k_descale: fx.Pointer,
++        v_descale: fx.Pointer,
+         stream: fx.Stream = fx.Stream(None),  # noqa: B008
+     ):
++        kernel_kwargs = {"value_attrs": no_packed_fp32_attrs()}
+         pa_decode_pingpong_kernel(
+             pmax,
+             psum,
+@@ -1071,9 +1802,12 @@ def compile_tile_kernel(block_size, softmax_scale):
+             reduce_info,
+             ticket,
+             n_ctas,
++            k_descale,
++            v_descale,
+             # Packed FP32 softmax VALU stalls behind the sibling wave's MFMAs and
+-            # added 40-47 SGPR spills.
+-            value_attrs=no_packed_fp32_attrs(),
++            # added 40-47 SGPR spills on the BF16/non-MX FP8 paths; MX32 uses
++            # packed FMAs for the exp2 arguments.
++            **kernel_kwargs,
+         ).launch(grid=(n_ctas, 1, 1), block=(NWAVES * WAVE, 1, 1), stream=stream)
+ 
+     pa_decode_pingpong_launch.compile_hints.update(waves_per_eu=2, fastmath="contract")
+@@ -1494,6 +2228,8 @@ def run(
+     workspace,
+     num_cu,
+     spec,
++    k_descale=None,
++    v_descale=None,
+ ):
+     """Launch the specialization on caller-owned, graph-stable workspace.
+ 
+@@ -1551,14 +2287,18 @@ def run(
+         1,
+         stream,
+     )
++    is_fp8 = k.dtype == torch.float8_e4m3fn
++    kv_dtype = "fp8" if is_fp8 else "bf16"
++    mx32 = is_fp8 and _fp8_varlen_mx()
++    kv_elem = fx.Uint8 if is_fp8 else fx.BFloat16
+     _run_compiled(
+-        compile_tile_kernel.lazy(k.shape[1], float(softmax_scale)),
++        compile_tile_kernel.lazy(k.shape[1], float(softmax_scale), kv_dtype, mx32),
+         ptr_arg(pmax, fx.Float32),
+         ptr_arg(psum, fx.Float32),
+         flyc.from_c_void_p(fx.Float32, pout_addr),
+         ptr_arg(q, fx.BFloat16),
+-        ptr_arg(k, fx.BFloat16),
+-        ptr_arg(v, fx.BFloat16),
++        ptr_arg(k, kv_elem),
++        ptr_arg(v, kv_elem),
+         ptr_arg(block_table, fx.Int32),
+         ptr_arg(out, fx.BFloat16),
+         int(block_table.shape[1]),
+@@ -1570,6 +2310,8 @@ def run(
+         ptr_arg(reduce_info, fx.Int32),
+         ptr_arg(ticket, fx.Int32),
+         min(capacity, num_cu),
++        ptr_arg(k_descale if is_fp8 and k_descale is not None else q, fx.Float32),
++        ptr_arg(v_descale if is_fp8 and v_descale is not None else q, fx.Float32),
+         stream,
+     )
+     # Rows of the split blocks (at or past tail_lo) in out.
