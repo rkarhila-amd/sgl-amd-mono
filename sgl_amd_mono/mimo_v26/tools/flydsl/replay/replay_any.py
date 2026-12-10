@@ -42,6 +42,7 @@ def main():
     ap.add_argument("--iters", type=int, default=20)
     ap.add_argument("--hsaco", default=None)
     ap.add_argument("--no-check", action="store_true")
+    ap.add_argument("--save", default=None, help="save the changed tensors after the first launch (torch.save)")
     ap.add_argument("--no-restore", action="store_true", help="do not restore the changed tensors between launches")
     a = ap.parse_args()
     meta = json.load(open(os.path.join(a.dir, "meta.json")))
@@ -75,6 +76,8 @@ def main():
 
     launch_once()
     torch.cuda.synchronize()
+    if a.save:
+        torch.save({i: dev[i].cpu() for i in after}, a.save)
     ok = True
     if not a.no_check:
         for i, exp in after.items():
@@ -85,8 +88,10 @@ def main():
                 g, e = got.float(), exp.float()
                 fin = torch.isfinite(e)
                 d = (g[fin] - e[fin]).abs().max().item() if fin.any() else float("nan")
-                print(f"check tensor {i} {list(exp.shape)} {exp.dtype}: DIFFERS (max abs diff {d:.3e}, "
-                      f"{(gb != eb).sum().item()} bytes)", flush=True)
+                rel = ((g[fin] - e[fin]).norm() / e[fin].norm().clamp_min(1e-30)).item() if fin.any() else float("nan")
+                print(f"check tensor {i} {list(exp.shape)} {exp.dtype}: DIFFERS (max abs diff {d:.3e}, rel L2 "
+                      f"{rel:.4f}, max |expected| {e[fin].abs().max().item() if fin.any() else 0:.3e}, "
+                      f"{(gb != eb).sum().item()} bytes, nonfinite got {int((~torch.isfinite(g)).sum())})", flush=True)
             ok &= same
     ts = []
     for _ in range(a.iters):

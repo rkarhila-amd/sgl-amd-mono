@@ -46,6 +46,15 @@ layer-0 MLP 2x); sanity / passkeys to 1M pass, NIAH 53 / 54 / 54 of 64, gsm8k 0.
 ITT against the reference prefill run (random 1.04M prompts, OSL 1, c2 x 4): **26,327 vs 14,847 input tok/s, mean
 TTFT 68.1 vs 122.5 s**. Decode at the reference decodepr points (E2E / 1023): c8 12.7 vs 13.8, c18 29.0 vs 33.5 ms.
 
+## Hand asm -> FlyDSL: fp8 P codes without exp (prefill, `AITER_FLYDSL_FP8_VARLEN_EXPCODE=1`)
+
+Edits of the prefill MX kernel's ISA (`tools/asm/vl/edits_vl.py` on `vl_base.s`, built with `tools/asm/build.sh`,
+replayed with `tools/flydsl/replay/replay_any.py --hsaco`, checked with `ref_check.py`): scheduling edits gave nothing;
+replacing v_exp_f32 + v_cvt_pk_fp8_f32 by y = S * 8c + (8 off + 55.655) -> v_cvt_pk_u8_f32 (the e4m3 code of 2^x is ~
+8x + 56: Schraudolph's exp straight into fp8; l is an MFMA over the same codes) gave -13.6 %. Ported to FlyDSL
+(-11.9 % on the kernel): 1M TTFT 35.7 -> 32.5 s, NIAH and gsm8k unchanged. Not used in the decode kernel (its l is
+a lane sum; decoding the codes costs what the exps cost).
+
 ## Decode notes (2026-12-10)
 
 - `sglang/51-verify-seqused-once.patch`: the unified verify path recomputed `seq_lens + max_q_len` in every layer
