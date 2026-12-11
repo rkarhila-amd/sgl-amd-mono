@@ -62,6 +62,8 @@ unchanged (on level 3, whose l is a lane sum, decoding the codes costs what the 
 - `sglang/51-verify-seqused-once.patch`: the unified verify path recomputed `seq_lens + max_q_len` in every layer
   (and the FlyDSL wrapper re-copied it to int32 every layer): 2 kernels a layer less, step c1 / c4 / c16 -3 / -3.4 /
   -2 % (same node).
+- `sglang/52-smallm-mimo-qkv.patch`: SGLang's gfx950 small-M fused-quant fp8 blockscale GEMM for MiMo's qkv_proj
+  (N 3392, K 6144) at M <= 16: 8.3 us vs ~21 us (quant + GEMM); c1 step -5.9 %.
 - MoE TP8 (`--expert-parallel-size 1`) instead of EP8: decode -4.4 % (c1), -2.9 % (c4), = (c16), prefill +3 %: for a
   decode-only server (as the reference decodepr run), not for aggregated serving at ISL 1M.
 - Decode verify kernel variants `AITER_FLYDSL_FP8_PV=4` (v2g: MFMA row sum, pipelined order, switches
