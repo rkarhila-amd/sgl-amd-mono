@@ -52,8 +52,10 @@ Edits of the prefill MX kernel's ISA (`tools/asm/vl/edits_vl.py` on `vl_base.s`,
 replayed with `tools/flydsl/replay/replay_any.py --hsaco`, checked with `ref_check.py`): scheduling edits gave nothing;
 replacing v_exp_f32 + v_cvt_pk_fp8_f32 by y = S * 8c + (8 off + 55.655) -> v_cvt_pk_u8_f32 (the e4m3 code of 2^x is ~
 8x + 56: Schraudolph's exp straight into fp8; l is an MFMA over the same codes) gave -13.6 %. Ported to FlyDSL
-(-11.9 % on the kernel): 1M TTFT 35.7 -> 32.5 s, NIAH and gsm8k unchanged. Not used in the decode kernel (its l is
-a lane sum; decoding the codes costs what the exps cost).
+(-11.9 % on the kernel): 1M TTFT 35.7 -> 32.5 s, NIAH and gsm8k unchanged. In the decode verify kernel it pays on the level-4 path with l
+from an MFMA over the codes (`AITER_FLYDSL_FP8_PV=4 AITER_FLYDSL_FP8_DEC_LSUM=mfma AITER_FLYDSL_FP8_DEC_ORDER=orig
+AITER_FLYDSL_FP8_DEC_EXPCODE=1`): kernel -5.7 % at 1M c16, decode step -2.7 % (c4) / -5.3 % (c16), NIAH / gsm8k
+unchanged (on level 3, whose l is a lane sum, decoding the codes costs what the exps cost).
 
 ## Decode notes (2026-12-10)
 
