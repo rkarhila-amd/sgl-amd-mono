@@ -1,0 +1,1053 @@
+diff --git a/python/sglang/srt/batch_overlap/two_batch_overlap.py b/python/sglang/srt/batch_overlap/two_batch_overlap.py
+index c0fd93038..70bd21082 100644
+--- a/python/sglang/srt/batch_overlap/two_batch_overlap.py
++++ b/python/sglang/srt/batch_overlap/two_batch_overlap.py
+@@ -1014,6 +1014,234 @@ def model_forward_stages(
+     return hidden_states
+ 
+ 
++_stream_split_streams = {}
++_stream_split_events = {}
++
++
++def model_forward_stream_split(
++    layers,
++    positions: torch.Tensor,
++    forward_batch: ForwardBatch,
++    hidden_states: torch.Tensor,
++    capture_indices=(),
++    aux_packer=None,
++):
++    """Stream-parallel micro-batches: the two TBO halves run whole layers on two streams (half A on the current
++    stream, half B on a side stream, issued A layer i then B layer i). Half B's layer i waits for half A's layer i
++    (B's queries read A's KV of that layer); half A never reads B. Large all-reduces go to the communication stream
++    (``comm_stream``), so one half's all-reduce overlaps the other half's compute. Layers run through their plain
++    forward; only the attention backend is switched per half, as in execute_overlapped_operations."""
++    from dataclasses import replace
++
++    from sglang.srt.batch_overlap.operations import _resolve_tbo_child_contexts
++    from sglang.srt.layers.dp_attention import set_dp_buffer_len
++    from sglang.srt.distributed.device_communicators.comm_stream import comm_stream_region
++    from sglang.srt.model_executor.forward_context import forward_context, get_forward_context
++
++    stream = residual_batch.stream_of(forward_batch)
++    pending = stream.pending
++    hidden_states, residual = stream.export(hidden_states)
++    parts = _model_forward_tbo_split_inputs(
++        hidden_states=hidden_states,
++        residual=residual,
++        positions=positions,
++        forward_batch=forward_batch,
++        zero_allocator=None,
++        layer_input_rows=layers[0].attn_boundary.incoming_residual_rows,
++    )
++    for part in parts:
++        part["hidden_states"], child_stream = ResidualStream.from_handoff(
++            part["hidden_states"],
++            part.pop("residual"),
++            pending.update if pending is not None else None,
++        )
++        part["forward_batch"].residual_stream = child_stream
++    original_len = hidden_states.shape[0]
++    forward_batch.residual_stream = None
++    del pending, stream, hidden_states, residual
++
++    if not getattr(model_forward_stream_split, "_logged", False):
++        model_forward_stream_split._logged = True
++        for k, part in enumerate(parts):
++            fb = part["forward_batch"]
++            hs = part["hidden_states"]
++            logger.info(
++                "stream split part %d: hidden %s, positions %s, input_ids %s, parent range %s, padded %s, "
++                "extend_seq_lens_cpu %s, seq_lens_cpu %s, batch_size %s, fb.positions %s",
++                k, tuple(getattr(hs, "shape", ())), tuple(part["positions"].shape),
++                tuple(fb.input_ids.shape) if fb.input_ids is not None else None,
++                fb.tbo_parent_token_range, fb.tbo_padded_len, fb.extend_seq_lens_cpu,
++                None if fb.seq_lens_cpu is None else fb.seq_lens_cpu.tolist(), fb.batch_size,
++                None if fb.positions is None else tuple(fb.positions.shape),
++            )
++    ctx_a, ctx_b = _resolve_tbo_child_contexts()
++    ctxs = []
++    for part, ctx in zip(parts, (ctx_a, ctx_b)):
++        fb = part["forward_batch"]
++        ctxs.append(
++            replace(
++                ctx if ctx is not None else get_forward_context(),
++                moe_num_token_non_padded=fb.moe_num_token_non_padded,
++                tbo_parent_token_range=fb.tbo_parent_token_range,
++                tbo_parent_dp_offset=fb.tbo_parent_dp_offset,
++            )
++        )
++    from sglang.srt.distributed.device_communicators.comm_stream import (
++        comm_stream_region,
++        get_compute_streams,
++    )
++
++    main = torch.cuda.current_stream()
++    side = _stream_split_streams.get(main.device)
++    if side is None:
++        side = _stream_split_streams[main.device] = torch.cuda.Stream(device=main.device)
++    comp_a, comp_b = get_compute_streams(main.device)
++    unmasked_streams = (main, side)
++    masked_streams = (comp_a, comp_b)
++    prev_stream = [main, main]
++    ev_pool = _stream_split_events.get(main.device)
++    if ev_pool is None:
++        with torch.cuda.device(main.device):
++            ev_pool = _stream_split_events[main.device] = (
++                torch.cuda.Event(), torch.cuda.Event(), torch.cuda.Event()
++            )
++    ev_attn_a, ev_sw0, ev_sw1 = ev_pool
++    ev_sw = (ev_sw0, ev_sw1)
++    from sglang.srt.layers.aux_hidden_states import AuxHiddenStatePacker
++
++    capture_indices = set(capture_indices)
++    n_cap = len(capture_indices)
++    packers = [AuxHiddenStatePacker(n_cap), AuxHiddenStatePacker(n_cap)] if n_cap else [None, None]
++    from sglang.srt.layers.dp_attention import _DpGatheredBufferWrapper as _dpw
++
++    dp_saved = {
++        k: getattr(_dpw, k, None)
++        for k in ("_global_dp_buffer_len", "_local_dp_buffer_len", "_dp_max_padding",
++                  "_global_num_tokens", "_global_num_tokens_gpu")
++    }
++
++    def _set_dp(fb):
++        set_dp_buffer_len(
++            fb.global_dp_buffer_len,
++            fb.tbo_padded_len,
++            fb.dp_padding_mode.is_max_len(),
++            fb.global_num_tokens_cpu,
++        )
++
++    with comm_stream_region():
++        for j, layer in enumerate(layers):
++            # SWA layers (60/70): run compute on 224-CU streams (7 CUs/SE) complementary to the 32-CU comm stream.
++            # Full-attention layers (10/70): run on unmasked streams so attention keeps all 256 CUs.
++            is_swa = getattr(layer, "is_swa_layer", lambda: False)()
++            layer_streams = masked_streams if is_swa else unmasked_streams
++            can_two_phase = hasattr(layer, "attn_boundary") and hasattr(layer, "ffn_boundary") and hasattr(layer, "self_attn") and hasattr(layer, "mlp")
++
++            if can_two_phase:
++                # Phase 1: Attention (writes KV cache + o_proj) then immediately issue AR1 on comm_stream.
++                # Half B waits for half A's self_attn (NOT AR1_A), so self_attn_B overlaps AR1_A.
++                for i, part in enumerate(parts):
++                    s = layer_streams[i]
++                    if s is not prev_stream[i]:
++                        ev_sw[i].record(prev_stream[i])
++                        s.wait_event(ev_sw[i])
++                        prev_stream[i] = s
++                    fb = part["forward_batch"]
++                    _set_dp(fb)
++                    with torch.cuda.stream(s), forward_context(ctxs[i]):
++                        if i == 1:
++                            s.wait_event(ev_attn_a)
++                        h = layer.attn_boundary.prepare(
++                            part["hidden_states"],
++                            fb,
++                            capture_gathered=packers[i] if j in capture_indices else None,
++                        )
++                        if h.shape[0] != 0:
++                            h = layer.self_attn(
++                                positions=part["positions"],
++                                hidden_states=h,
++                                forward_batch=fb,
++                            )
++                        if i == 0:
++                            ev_attn_a.record(s)
++                        h = layer.attn_boundary.finish(h, fb)
++                        # Issue AR1 on comm_stream now (clears owed so ffn_boundary.prepare runs norm only).
++                        part["hidden_states"] = residual_batch.stream_of(fb).complete(h)
++
++                # Phase 2: FFN/MoE then immediately issue AR2 on comm_stream.
++                # Half A's MoE overlaps AR1_B; half B's MoE overlaps AR2_A; next layer's half A attn overlaps AR2_B.
++                for i, part in enumerate(parts):
++                    s = layer_streams[i]
++                    fb = part["forward_batch"]
++                    _set_dp(fb)
++                    with torch.cuda.stream(s), forward_context(ctxs[i]):
++                        h = layer.ffn_boundary.prepare(part["hidden_states"], fb)
++                        with layer.ffn_boundary.exit(fb) as ffn_exit:
++                            h = layer.mlp(h, fb)
++                        h = ffn_exit.finish(h)
++                        part["hidden_states"] = residual_batch.stream_of(fb).complete(h)
++            else:
++                done_a = None
++                for i, part in enumerate(parts):
++                    s = layer_streams[i]
++                    if s is not prev_stream[i]:
++                        s.wait_stream(prev_stream[i])
++                        prev_stream[i] = s
++                    fb = part["forward_batch"]
++                    _set_dp(fb)
++                    with torch.cuda.stream(s), forward_context(ctxs[i]):
++                        if i == 1:
++                            s.wait_event(done_a)
++                        part["hidden_states"] = layer(
++                            part["positions"],
++                            part["hidden_states"],
++                            part["forward_batch"],
++                            captured_last_layer_outputs=packers[i] if j in capture_indices else None,
++                        )
++                        if i == 0:
++                            done_a = torch.cuda.Event()
++                            done_a.record(s)
++    for i, s in enumerate(prev_stream):
++        if s is not main:
++            ev_sw[i].record(s)
++            main.wait_event(ev_sw[i])
++    # Keep raw HIP VRAM headroom (>= 2 GB) for ROCm/NCCL kernel scratch: multi-stream PyTorch caching
++    # allocator pools can otherwise reserve all remaining VRAM (Available Free mem: 0 MB -> HSA_STATUS_ERROR_OUT_OF_RESOURCES).
++    if torch.cuda.mem_get_info(main.device)[0] < (2 << 30):
++        main.synchronize()
++        torch.cuda.empty_cache()
++    # the parent batch's DP buffer lengths again (the next batch may be unsplit)
++    for k, v in dp_saved.items():
++        setattr(_dpw, k, v)
++    if n_cap:
++        # The halves' captures into the model's packer (its first n_cap slots), rows in token order: one copy.
++        a_cap, b_cap = packers[0].finalize(), packers[1].finalize()
++        feat = a_cap.shape[-1] // n_cap
++        rows_a, rows = a_cap.shape[0], a_cap.shape[0] + b_cap.shape[0]
++        like = a_cap[:1, :feat].expand(rows, feat)  # shape / dtype only, no storage
++        for c in range(n_cap):
++            slot = aux_packer.slot(like)
++            slot[:rows_a].copy_(a_cap[:, c * feat : (c + 1) * feat])
++            slot[rows_a:].copy_(b_cap[:, c * feat : (c + 1) * feat])
++    outputs = []
++    for part in parts:
++        outputs.append(
++            dict(
++                hidden_states=part["hidden_states"],
++                forward_batch=part["forward_batch"],
++                residual=residual_batch.stream_of(part["forward_batch"]),
++            )
++        )
++    # The layers' outputs are full token rows (the split input may have been scattered: dense FFN fully DP), so
++    # the merged length is the parent's token count, not the split input's row count.
++    merged_len = max(p["forward_batch"].tbo_parent_token_range[1] for p in parts)
++    hidden_states, forward_batch.residual_stream = _model_forward_tbo_merge_outputs(
++        *outputs, merged_len
++    )
++    for output in outputs:
++        output["forward_batch"].residual_stream = None
++    return hidden_states
++
++
+ def _model_forward_tbo_split_inputs(
+     hidden_states: torch.Tensor,
+     residual: torch.Tensor,
+diff --git a/python/sglang/srt/distributed/device_communicators/comm_stream.py b/python/sglang/srt/distributed/device_communicators/comm_stream.py
+new file mode 100644
+index 000000000..e14673959
+--- /dev/null
++++ b/python/sglang/srt/distributed/device_communicators/comm_stream.py
+@@ -0,0 +1,339 @@
++"""All-reduces on a dedicated communication stream, for overlapping one micro-batch's all-reduce with another's
++compute (MiMo-V2 stream-parallel prefill, SGLANG_MIMO_PREFILL_STREAM_SPLIT).
++
++On MI355X (256 CUs = 32 Shader Engines x 8 CUs/SE), 32 comm CUs = 1 CU per SE and 224 compute CUs = 7 CUs per SE
++is the minimum symmetric partition that keeps compute GEMMs at full speed (0% slowdown).
++"""
++
++import contextlib
++import ctypes
++import logging
++import os
++from typing import Callable, Optional
++
++import torch
++import torch.distributed as dist
++
++from sglang.srt.environ import envs
++
++logger = logging.getLogger(__name__)
++
++_comm_streams = {}
++_comp_streams = {}
++_comm_events = {}
++_active = 0
++_fly = {}
++_custom = {}
++
++
++@contextlib.contextmanager
++def comm_stream_region():
++    global _active
++    _active += 1
++    try:
++        yield
++    finally:
++        _active -= 1
++
++
++def in_comm_stream_region() -> bool:
++    return _active > 0
++
++
++def _hip_lib():
++    with open("/proc/self/maps") as f:
++        for line in f:
++            if "libamdhip64.so" in line:
++                return ctypes.CDLL(line.split()[-1])
++    return ctypes.CDLL("libamdhip64.so")
++
++
++def _make_masked_stream(dev_idx: int, cus: list[int], ncu: int) -> torch.cuda.Stream:
++    words = (ncu + 31) // 32
++    mask = (ctypes.c_uint32 * words)()
++    for c in cus:
++        mask[c // 32] |= 1 << (c % 32)
++    hip = _hip_lib()
++    hip.hipExtStreamCreateWithCUMask.argtypes = [
++        ctypes.POINTER(ctypes.c_void_p), ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
++    handle = ctypes.c_void_p()
++    with torch.cuda.device(dev_idx):
++        rc = hip.hipExtStreamCreateWithCUMask(ctypes.byref(handle), words, mask)
++    if rc != 0:
++        raise RuntimeError(f"hipExtStreamCreateWithCUMask failed: {rc}")
++    return torch.cuda.ExternalStream(handle.value, device=torch.device("cuda", dev_idx))
++
++
++def _comm_cus_for(ncu: int, req: int) -> list[int]:
++    k = min(req, ncu)
++    return sorted({int(i * ncu / k) for i in range(k)})
++
++
++def get_comm_stream(device: torch.device) -> torch.cuda.Stream:
++    key = (device.index if device.index is not None else torch.cuda.current_device())
++    s = _comm_streams.get(key)
++    if s is not None:
++        return s
++    ncu_req = int(envs.SGLANG_PREFILL_AR_COMM_CUS.get())
++    if ncu_req > 0 and torch.version.hip is not None:
++        ncu = torch.cuda.get_device_properties(key).multi_processor_count
++        cus = _comm_cus_for(ncu, ncu_req)
++        s = _make_masked_stream(key, cus, ncu)
++        logger.info("prefill all-reduce communication stream: %d of %d CUs", len(cus), ncu)
++    else:
++        s = torch.cuda.Stream(device=torch.device("cuda", key), priority=-1)
++        logger.info("prefill all-reduce communication stream: high priority, no CU mask")
++    _comm_streams[key] = s
++    return s
++
++
++def get_compute_streams(device: torch.device) -> tuple[torch.cuda.Stream, torch.cuda.Stream]:
++    """Two compute streams complementary to the comm stream (e.g. 224 CUs = 7/SE on MI355X when comm is 32 CUs)."""
++    key = (device.index if device.index is not None else torch.cuda.current_device())
++    pair = _comp_streams.get(key)
++    if pair is not None:
++        return pair
++    ncu_req = int(envs.SGLANG_PREFILL_AR_COMM_CUS.get())
++    if ncu_req > 0 and torch.version.hip is not None:
++        ncu = torch.cuda.get_device_properties(key).multi_processor_count
++        comm_set = set(_comm_cus_for(ncu, ncu_req))
++        comp_cus = [c for c in range(ncu) if c not in comm_set]
++        pair = (_make_masked_stream(key, comp_cus, ncu), _make_masked_stream(key, comp_cus, ncu))
++        logger.info("prefill compute streams (2x): %d of %d CUs", len(comp_cus), ncu)
++    else:
++        dev = torch.device("cuda", key)
++        pair = (torch.cuda.Stream(device=dev), torch.cuda.Stream(device=dev))
++    _comp_streams[key] = pair
++    return pair
++
++
++def should_use_comm_stream(input_: torch.Tensor) -> bool:
++    return (
++        _active > 0
++        and input_.is_cuda
++        and input_.numel() * input_.element_size() >= int(envs.SGLANG_PREFILL_AR_ASYNC_MIN_BYTES.get())
++        and not torch.cuda.is_current_stream_capturing()
++    )
++
++
++class _MeshAR32Args(ctypes.Structure):
++    _fields_ = [
++        ("src", ctypes.c_void_p),
++        ("out", ctypes.c_void_p * 8),
++        ("rs_inbox", ctypes.c_void_p * 8),
++        ("rs_flags", ctypes.c_void_p * 8),
++        ("ag_flags", ctypes.c_void_p * 8),
++        ("rank", ctypes.c_int32),
++        ("elems", ctypes.c_int32),
++        ("seq", ctypes.c_uint32),
++    ]
++
++
++class _HipIpcMemHandle(ctypes.Structure):
++    # hipIpcMemHandle_t is a 64-byte struct passed BY VALUE to hipIpcOpenMemHandle.
++    # Use c_ubyte (not c_char, which truncates at the first NUL byte in Python ctypes!).
++    _fields_ = [("reserved", ctypes.c_ubyte * 64)]
++
++
++class _CudaRawView:
++    """Zero-copy __cuda_array_interface__ view of a raw hipMalloc pointer as uint16 (then .view(bfloat16))."""
++
++    def __init__(self, ptr: int, shape: tuple[int, ...]):
++        self.__cuda_array_interface__ = {
++            "shape": shape,
++            "typestr": "|u2",
++            "data": (ptr, False),
++            "version": 3,
++        }
++
++
++class _CustomMeshAR32:
++    """Multi-process 8-GPU IPC wrapper for tile_ar_bf16_gfx950.hip (32 WGs x 512 threads, exact fp32 sum)."""
++
++    SLOTS = 2
++    MAX_ELEMS = 16384 * 6144  # one 16K half of a 32K chunk
++
++    def __init__(self, group, device: torch.device):
++        from sglang.kernels.jit.utils.hipcc import HipKernel, build_gfx950_module, check_hip, hip_lib
++
++        assert group.world_size == 8, f"custom 32-CU AR requires TP8, got {group.world_size}"
++        self.rank = group.rank_in_group
++        self.device = device
++        self.hip = hip_lib()
++        self.check_hip = check_hip
++        self.hip.hipMalloc.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_size_t]
++        self.hip.hipMemset.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t]
++        self.hip.hipIpcGetMemHandle.argtypes = [ctypes.POINTER(_HipIpcMemHandle), ctypes.c_void_p]
++        self.hip.hipIpcOpenMemHandle.argtypes = [ctypes.POINTER(ctypes.c_void_p), _HipIpcMemHandle, ctypes.c_uint]
++        self.hip.hipModuleLaunchKernel.argtypes = [ctypes.c_void_p] + [ctypes.c_uint] * 7 + [ctypes.c_void_p] * 3
++
++        src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tile_ar_bf16_gfx950.hip")
++        self.mod = build_gfx950_module(src, "sglang_mesh_ar32_")
++        self.fn = HipKernel(self.mod, "mesh_ar_bf16_32wg_512").fn
++        self.fn_inplace = HipKernel(self.mod, "mesh_ar_bf16_32wg_512_inplace").fn
++        self.inplace = os.environ.get("SGLANG_PREFILL_AR_CUSTOM_INPLACE", "0") == "1"
++
++        # Single contiguous hipMalloc block per rank (raw hipMalloc base pointer, guaranteed IPC-exportable):
++        #   [0, out_bytes):                        out_buf  (SLOTS x MAX_ELEMS bf16)
++        #   [out_bytes, out_bytes + inbox_bytes):  rs_inbox (MAX_ELEMS bf16)
++        #   [flags_off, flags_off + 1024):         rs_flags (32 x 8 int32)
++        #   [flags_off + 1024, flags_off + 2048):  ag_flags (32 x 8 int32)
++        out_bytes = self.SLOTS * self.MAX_ELEMS * 2
++        inbox_bytes = self.MAX_ELEMS * 2
++        flag_bytes = 32 * 8 * 4
++        total_bytes = out_bytes + inbox_bytes + 2 * flag_bytes
++
++        base = ctypes.c_void_p()
++        with torch.cuda.device(device):
++            self.check_hip(self.hip.hipMalloc(ctypes.byref(base), total_bytes), "hipMalloc")
++            self.check_hip(self.hip.hipMemset(base, 0, total_bytes), "hipMemset")
++            torch.cuda.synchronize(device)
++        self._base_ptr = base.value
++        self._out_view = _CudaRawView(self._base_ptr, (self.SLOTS, self.MAX_ELEMS))
++        self.out_buf = torch.as_tensor(self._out_view, device=device).view(torch.bfloat16)
++
++        base_ptrs = self._exchange_ipc(group, self._base_ptr)
++        self.out_ptrs = base_ptrs
++        self.inbox_ptrs = [p + out_bytes for p in base_ptrs]
++        self.rs_flag_ptrs = [p + out_bytes + inbox_bytes for p in base_ptrs]
++        self.ag_flag_ptrs = [p + out_bytes + inbox_bytes + flag_bytes for p in base_ptrs]
++        self.seq = 1
++        logger.info("prefill all-reduce: custom 32-CU bf16 mesh (fp32 sum), max %d elems x %d slots",
++                    self.MAX_ELEMS, self.SLOTS)
++
++    def _exchange_ipc(self, group, base_ptr: int) -> list[int]:
++        raw = _HipIpcMemHandle()
++        self.check_hip(self.hip.hipIpcGetMemHandle(ctypes.byref(raw), ctypes.c_void_p(base_ptr)), "hipIpcGetMemHandle")
++        handles = [None] * 8
++        dist.all_gather_object(handles, bytes(raw.reserved), group=group.cpu_group)
++        ptrs = []
++        for p, hb in enumerate(handles):
++            if p == self.rank:
++                ptrs.append(base_ptr)
++            else:
++                h = _HipIpcMemHandle()
++                ctypes.memmove(ctypes.byref(h), hb, 64)
++                ptr = ctypes.c_void_p()
++                # hipIpcMemLazyEnablePeerAccess = 1
++                self.check_hip(self.hip.hipIpcOpenMemHandle(ctypes.byref(ptr), h, 1), f"hipIpcOpenMemHandle peer {p}")
++                ptrs.append(ptr.value)
++        return ptrs
++
++    def run(self, inp: torch.Tensor) -> Optional[torch.Tensor]:
++        if inp.dtype != torch.bfloat16 or not inp.is_contiguous():
++            return None
++        elems = inp.numel()
++        if elems > self.MAX_ELEMS or elems % 64 != 0:
++            return None
++        slot = self.seq % self.SLOTS
++        seq = self.seq
++        self.seq += 1
++        stream = torch.cuda.current_stream(inp.device).cuda_stream
++        if self.inplace:
++            # In-place pull all-gather directly into caller's normal L2-cached `inp` tensor (zero IPC on output)
++            args = _MeshAR32Args(
++                src=inp.data_ptr(),
++                out=(ctypes.c_void_p * 8)(*self.out_ptrs),  # used as 2-slot ag_inbox (1 shard/slot)
++                rs_inbox=(ctypes.c_void_p * 8)(*self.inbox_ptrs),
++                rs_flags=(ctypes.c_void_p * 8)(*self.rs_flag_ptrs),
++                ag_flags=(ctypes.c_void_p * 8)(*self.ag_flag_ptrs),
++                rank=self.rank,
++                elems=elems,
++                seq=seq,
++            )
++            params = (ctypes.c_void_p * 1)(ctypes.addressof(args))
++            rc = self.hip.hipModuleLaunchKernel(self.fn_inplace, 32, 1, 1, 512, 1, 1, 0, stream, params, None)
++            self.check_hip(rc, "mesh_ar_bf16_32wg_512_inplace")
++            return inp
++        byte_off = slot * self.MAX_ELEMS * 2
++        args = _MeshAR32Args(
++            src=inp.data_ptr(),
++            out=(ctypes.c_void_p * 8)(*(p + byte_off for p in self.out_ptrs)),
++            rs_inbox=(ctypes.c_void_p * 8)(*self.inbox_ptrs),
++            rs_flags=(ctypes.c_void_p * 8)(*self.rs_flag_ptrs),
++            ag_flags=(ctypes.c_void_p * 8)(*self.ag_flag_ptrs),
++            rank=self.rank,
++            elems=elems,
++            seq=seq,
++        )
++        params = (ctypes.c_void_p * 1)(ctypes.addressof(args))
++        rc = self.hip.hipModuleLaunchKernel(self.fn, 32, 1, 1, 512, 1, 1, 0, stream, params, None)
++        self.check_hip(rc, "mesh_ar_bf16_32wg_512")
++        return self.out_buf[slot, :elems].view(inp.shape)
++
++
++def custom_bf16_allreduce(group, input_: torch.Tensor) -> Optional[torch.Tensor]:
++    if not envs.SGLANG_PREFILL_AR_CUSTOM_BF16.get() or group.world_size != 8:
++        return None
++    key = (group.unique_name, input_.device.index)
++    eng = _custom.get(key)
++    if eng is None:
++        try:
++            eng = _CustomMeshAR32(group, input_.device)
++        except Exception as e:  # noqa: BLE001
++            logger.warning("custom 32-CU bf16 AR unavailable (%s); falling back", e)
++            eng = False
++        _custom[key] = eng
++    if eng is False:
++        return None
++    return eng.run(input_)
++
++
++def fly_fp16_allreduce(group, input_: torch.Tensor) -> Optional[torch.Tensor]:
++    """aiter FlyQuickAllReduce, mesh, fp16 wire format, grid SGLANG_PREFILL_AR_FLY_FP16_GRID."""
++    grid = int(envs.SGLANG_PREFILL_AR_FLY_FP16_GRID.get())
++    if grid <= 0 or input_.dtype not in (torch.bfloat16, torch.float16):
++        return None
++    key = (group.unique_name, input_.device.index)
++    eng = _fly.get(key)
++    if eng is None:
++        try:
++            from aiter.ops.flydsl.allreduce_policy import TwoShotRung
++            from aiter.ops.flydsl.quick_allreduce import FlyQuickAllReduce
++
++            eng = FlyQuickAllReduce(
++                group=group.cpu_group,
++                device=input_.device,
++                rank=group.rank_in_group,
++                world_size=group.world_size,
++                algorithm="mesh",
++                min_bytes=0,
++                rs_codec="fp16",
++                ladder=(TwoShotRung(min_bytes=0, super_tile=8, grid_cap=grid, block=256),),
++            )
++            logger.info("prefill all-reduce: FlyDSL mesh fp16, grid %d", grid)
++        except Exception as e:  # noqa: BLE001
++            logger.warning("FlyDSL fp16 all-reduce unavailable (%s); using the group's backend", e)
++            eng = False
++        _fly[key] = eng
++    if eng is False:
++        return None
++    out = torch.empty_like(input_)
++    eng.allreduce(input_, out, stream=torch.cuda.current_stream(input_.device))
++    return out
++
++
++def run_on_comm_stream(fn: Callable[[torch.Tensor], Optional[torch.Tensor]], input_: torch.Tensor):
++    """``fn(input_)`` on the communication stream, ordered after the caller's stream and before its next work.
++    Reuses two preallocated CUDA/HIP events per device instead of calling wait_stream (which allocates a new
++    hipEvent / HSA signal on every call and can exhaust HSA signals over long 1M prefills)."""
++    dev = input_.device
++    key = dev.index if dev.index is not None else torch.cuda.current_device()
++    evs = _comm_events.get(key)
++    if evs is None:
++        with torch.cuda.device(key):
++            evs = _comm_events[key] = (torch.cuda.Event(), torch.cuda.Event())
++    ev_in, ev_out = evs
++    caller = torch.cuda.current_stream(dev)
++    comm = get_comm_stream(dev)
++    ev_in.record(caller)
++    comm.wait_event(ev_in)
++    with torch.cuda.stream(comm):
++        out = fn(input_)
++    result = input_ if out is None else out
++    ev_out.record(comm)
++    caller.wait_event(ev_out)
++    input_.record_stream(comm)
++    if result is not input_:
++        result.record_stream(caller)
++    return result
+diff --git a/python/sglang/srt/distributed/device_communicators/tile_ar_bf16_gfx950.hip b/python/sglang/srt/distributed/device_communicators/tile_ar_bf16_gfx950.hip
+new file mode 100644
+index 000000000..f7a6d4a33
+--- /dev/null
++++ b/python/sglang/srt/distributed/device_communicators/tile_ar_bf16_gfx950.hip
+@@ -0,0 +1,241 @@
++// Custom 32-CU (1 WG/CU, 1 CU per Shader Engine on MI355X) bf16 two-shot mesh all-reduce (8 GPUs, xGMI IPC).
++// Exact fp32 accumulation (single bf16 rounding, ~0.17% rel L2 — half RCCL bf16's error), ~298 GB/s bus BW.
++#include <hip/hip_runtime.h>
++#include <stdint.h>
++
++typedef uint32_t u32x4 __attribute__((ext_vector_type(4)));
++
++struct MeshAR32Args {
++    const uint16_t* src;       // local input [elems] bf16
++    uint16_t* out[8];          // IPC peer output pointers [elems] bf16
++    uint16_t* rs_inbox[8];     // IPC peer rs_inbox pointers [8 * max_shard_elems] bf16
++    uint32_t* rs_flags[8];     // IPC peer flags [32 * 8]
++    uint32_t* ag_flags[8];     // IPC peer flags [32 * 8]
++    int32_t rank;
++    int32_t elems;             // divisible by 64 (8 ranks * 8 bf16 per u32x4)
++    uint32_t seq;
++};
++
++__device__ __forceinline__ uint32_t ld_sys(const uint32_t* p) {
++    return __hip_atomic_load(p, __ATOMIC_ACQUIRE, __HIP_MEMORY_SCOPE_SYSTEM);
++}
++__device__ __forceinline__ void st_sys(uint32_t* p, uint32_t v) {
++    __hip_atomic_store(p, v, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
++}
++__device__ __forceinline__ float bf2f(uint16_t h) {
++    return __uint_as_float(((uint32_t)h) << 16);
++}
++__device__ __forceinline__ uint16_t f2bf(float f) {
++    uint32_t u = __float_as_uint(f);
++    u += 0x7fffu + ((u >> 16) & 1u);
++    return (uint16_t)(u >> 16);
++}
++
++extern "C" __global__ void __launch_bounds__(512, 1) mesh_ar_bf16_32wg_512(MeshAR32Args a) {
++    constexpr int NWG = 32;
++    constexpr int TPB = 512;
++    const int wg = blockIdx.x;
++    const int tid = threadIdx.x;
++    const int rank = a.rank;
++    const int shard_v4 = (a.elems >> 3) >> 3;  // u32x4 per rank shard
++    const int base_v4 = (int)(((int64_t)wg * shard_v4) / NWG);
++    const int end_v4  = (int)(((int64_t)(wg + 1) * shard_v4) / NWG);
++    const int wg_v4   = end_v4 - base_v4;
++
++    const u32x4* src_v4 = (const u32x4*)a.src;
++    const uint32_t tag = a.seq;
++
++    // 1. Reduce-scatter: push all 7 peers interleaved
++    for (int i = tid; i < wg_v4; i += TPB) {
++        #pragma unroll
++        for (int step = 1; step < 8; ++step) {
++            const int p = (rank + step) & 7;
++            u32x4 v = __builtin_nontemporal_load(src_v4 + (size_t)p * shard_v4 + base_v4 + i);
++            __builtin_nontemporal_store(v, (u32x4*)a.rs_inbox[p] + (size_t)rank * shard_v4 + base_v4 + i);
++        }
++    }
++    __syncthreads();
++    if (tid < 7) {
++        const int p = (rank + 1 + tid) & 7;
++        st_sys(a.rs_flags[p] + (wg * 8 + rank), tag);
++    }
++
++    // 2. Wait for all 7 peers' reduce-scatter slices
++    if (tid < 7) {
++        const int src_p = (rank + 1 + tid) & 7;
++        const uint32_t* fp = a.rs_flags[rank] + (wg * 8 + src_p);
++        while (ld_sys(fp) != tag) {
++            __builtin_amdgcn_s_sleep(8);
++        }
++    }
++    __syncthreads();
++
++    // 3. Local fp32 sum -> local out + push to all 7 peers' out (all-gather)
++    const u32x4* own_s = src_v4 + (size_t)rank * shard_v4 + base_v4;
++    const u32x4* inbox = (const u32x4*)a.rs_inbox[rank];
++    const size_t out_off_v4 = (size_t)rank * shard_v4 + base_v4;
++    u32x4* own_out = (u32x4*)a.out[rank] + out_off_v4;
++
++    for (int i = tid; i < wg_v4; i += TPB) {
++        float acc[8];
++        u32x4 v = __builtin_nontemporal_load(own_s + i);
++        #pragma unroll
++        for (int k = 0; k < 4; ++k) {
++            acc[2 * k]     = bf2f((uint16_t)(v[k] & 0xffffu));
++            acc[2 * k + 1] = bf2f((uint16_t)(v[k] >> 16));
++        }
++        #pragma unroll
++        for (int p = 0; p < 8; ++p) {
++            if (p == rank) continue;
++            u32x4 pv = __builtin_nontemporal_load(inbox + (size_t)p * shard_v4 + base_v4 + i);
++            #pragma unroll
++            for (int k = 0; k < 4; ++k) {
++                acc[2 * k]     += bf2f((uint16_t)(pv[k] & 0xffffu));
++                acc[2 * k + 1] += bf2f((uint16_t)(pv[k] >> 16));
++            }
++        }
++        u32x4 res;
++        #pragma unroll
++        for (int k = 0; k < 4; ++k) {
++            res[k] = (uint32_t)f2bf(acc[2 * k]) | ((uint32_t)f2bf(acc[2 * k + 1]) << 16);
++        }
++        __builtin_nontemporal_store(res, own_out + i);
++        #pragma unroll
++        for (int step = 1; step < 8; ++step) {
++            const int p = (rank + step) & 7;
++            __builtin_nontemporal_store(res, (u32x4*)a.out[p] + out_off_v4 + i);
++        }
++    }
++    __syncthreads();
++    if (tid < 7) {
++        const int p = (rank + 1 + tid) & 7;
++        st_sys(a.ag_flags[p] + (wg * 8 + rank), tag);
++    }
++
++    // 4. Wait for all 7 peers' all-gather slices (also guarantees rs_inbox is safe for next call)
++    if (tid < 7) {
++        const int src_p = (rank + 1 + tid) & 7;
++        const uint32_t* fp = a.ag_flags[rank] + (wg * 8 + src_p);
++        while (ld_sys(fp) != tag) {
++            __builtin_amdgcn_s_sleep(8);
++        }
++    }
++    __syncthreads();
++}
++
++// In-place variant: pull all-gather directly into caller's normal L2-cached `src` tensor (never IPC-exported!),
++// so downstream add_rmsnorm_quant reads L2-cached memory instead of uncached IPC memory.
++// Uses `out[p]` as peer p's 2-slot ag_inbox (only 1 shard per slot = 25 MB/slot; slot = seq & 1).
++extern "C" __global__ void __launch_bounds__(512, 1) mesh_ar_bf16_32wg_512_inplace(MeshAR32Args a) {
++    constexpr int NWG = 32;
++    constexpr int TPB = 512;
++    const int wg = blockIdx.x;
++    const int tid = threadIdx.x;
++    const int rank = a.rank;
++    const int shard_v4 = (a.elems >> 3) >> 3;
++    const int base_v4 = (int)(((int64_t)wg * shard_v4) / NWG);
++    const int end_v4  = (int)(((int64_t)(wg + 1) * shard_v4) / NWG);
++    const int wg_v4   = end_v4 - base_v4;
++
++    u32x4* io_v4 = (u32x4*)a.src;
++    const uint32_t tag = a.seq;
++    const int slot = tag & 1;
++
++    // 1. Reduce-scatter: push all 7 peers interleaved into peer[p].rs_inbox[rank]
++    for (int i = tid; i < wg_v4; i += TPB) {
++        #pragma unroll
++        for (int step = 1; step < 8; ++step) {
++            const int p = (rank + step) & 7;
++            u32x4 v = __builtin_nontemporal_load(io_v4 + (size_t)p * shard_v4 + base_v4 + i);
++            __builtin_nontemporal_store(v, (u32x4*)a.rs_inbox[p] + (size_t)rank * shard_v4 + base_v4 + i);
++        }
++    }
++    __syncthreads();
++    if (tid < 7) {
++        const int p = (rank + 1 + tid) & 7;
++        st_sys(a.rs_flags[p] + (wg * 8 + rank), tag);
++    }
++
++    // 2. Wait for all 7 peers' reduce-scatter slices (also guarantees every peer has finished reading own io_v4)
++    if (tid < 7) {
++        const int src_p = (rank + 1 + tid) & 7;
++        const uint32_t* fp = a.rs_flags[rank] + (wg * 8 + src_p);
++        while (ld_sys(fp) != tag) {
++            __builtin_amdgcn_s_sleep(8);
++        }
++    }
++    __syncthreads();
++
++    // 3. Local fp32 sum -> write own shard to own cached io_v4 AND to own ag_inbox[slot] (a.out[rank] + slot*shard)
++    u32x4* own_io = io_v4 + (size_t)rank * shard_v4 + base_v4;
++    const u32x4* inbox = (const u32x4*)a.rs_inbox[rank];
++    const size_t ag_slot_v4 = (size_t)slot * shard_v4;
++    u32x4* own_ag = (u32x4*)a.out[rank] + ag_slot_v4 + base_v4;
++
++    for (int i = tid; i < wg_v4; i += TPB) {
++        float acc[8];
++        u32x4 v = own_io[i];
++        #pragma unroll
++        for (int k = 0; k < 4; ++k) {
++            acc[2 * k]     = bf2f((uint16_t)(v[k] & 0xffffu));
++            acc[2 * k + 1] = bf2f((uint16_t)(v[k] >> 16));
++        }
++        #pragma unroll
++        for (int p = 0; p < 8; ++p) {
++            if (p == rank) continue;
++            u32x4 pv = __builtin_nontemporal_load(inbox + (size_t)p * shard_v4 + base_v4 + i);
++            #pragma unroll
++            for (int k = 0; k < 4; ++k) {
++                acc[2 * k]     += bf2f((uint16_t)(pv[k] & 0xffffu));
++                acc[2 * k + 1] += bf2f((uint16_t)(pv[k] >> 16));
++            }
++        }
++        u32x4 res;
++        #pragma unroll
++        for (int k = 0; k < 4; ++k) {
++            res[k] = (uint32_t)f2bf(acc[2 * k]) | ((uint32_t)f2bf(acc[2 * k + 1]) << 16);
++        }
++        own_io[i] = res;  // normal cached store into caller's PyTorch tensor
++        __builtin_nontemporal_store(res, own_ag + i);
++    }
++    __syncthreads();
++    if (tid < 7) {
++        const int p = (rank + 1 + tid) & 7;
++        st_sys(a.ag_flags[p] + (wg * 8 + rank), tag);
++    }
++
++    // 4. Wait for all 7 peers' reduced shards to land in peer[p].ag_inbox[slot]
++    if (tid < 7) {
++        const int src_p = (rank + 1 + tid) & 7;
++        const uint32_t* fp = a.ag_flags[rank] + (wg * 8 + src_p);
++        while (ld_sys(fp) != tag) {
++            __builtin_amdgcn_s_sleep(8);
++        }
++    }
++    __syncthreads();
++
++    // 5. Pull all-gather: read 7 peers' reduced shards from peer[p].ag_inbox[slot] -> write to own cached io_v4
++    for (int i = tid; i < wg_v4; i += TPB) {
++        #pragma unroll
++        for (int step = 1; step < 8; ++step) {
++            const int p = (rank + step) & 7;
++            u32x4 v = __builtin_nontemporal_load((const u32x4*)a.out[p] + ag_slot_v4 + base_v4 + i);
++            io_v4[(size_t)p * shard_v4 + base_v4 + i] = v;  // normal cached store!
++        }
++    }
++    __syncthreads();
++    // 6. Signal rs_flags with tag | 0x80000000u (reuse rs_flags!) so peers know ag_inbox[slot] is safe to overwrite
++    const uint32_t done_tag = tag | 0x80000000u;
++    if (tid < 7) {
++        const int p = (rank + 1 + tid) & 7;
++        st_sys(a.rs_flags[p] + (wg * 8 + rank), done_tag);
++    }
++    if (tid < 7) {
++        const int src_p = (rank + 1 + tid) & 7;
++        const uint32_t* fp = a.rs_flags[rank] + (wg * 8 + src_p);
++        while (ld_sys(fp) != done_tag) {
++            __builtin_amdgcn_s_sleep(8);
++        }
++    }
++    __syncthreads();
++}
+diff --git a/python/sglang/srt/distributed/parallel_state.py b/python/sglang/srt/distributed/parallel_state.py
+index 93dc516d1..037483f72 100644
+--- a/python/sglang/srt/distributed/parallel_state.py
++++ b/python/sglang/srt/distributed/parallel_state.py
+@@ -519,6 +519,7 @@ class GroupCoordinator:
+                 qr_rocm_arch_available,
+             )
+ 
++        self._on_comm_stream = False
+         self.pynccl_comm: Optional[PyNcclCommunicator] = None
+         if use_pynccl and self.world_size > 1:
+             self.pynccl_comm = PyNcclCommunicator(
+@@ -778,6 +779,30 @@ class GroupCoordinator:
+         if self.hpu_communicator is not None and not self.hpu_communicator.disabled:
+             return self.hpu_communicator.all_reduce(input_)
+ 
++        # Stream-parallel prefill (SGLANG_MIMO_PREFILL_STREAM_SPLIT): a large all-reduce inside the split region
++        # runs on the communication stream so it overlaps the other micro-batch's compute. Quick reduce is left
++        # where it is: its persistent full-GPU kernel cannot share the GPU.
++        if not self._on_comm_stream:
++            from sglang.srt.distributed.device_communicators import comm_stream
++
++            if comm_stream.should_use_comm_stream(input_) and not (
++                self.qr_comm is not None
++                and not self.qr_comm.disabled
++                and self.qr_comm.should_quick_allreduce(input_)
++            ):
++                self._on_comm_stream = True
++                try:
++                    def _ar(x):
++                        out = comm_stream.custom_bf16_allreduce(self, x)
++                        if out is not None:
++                            return out
++                        out = comm_stream.fly_fp16_allreduce(self, x)
++                        return out if out is not None else self.all_reduce(x)
++
++                    return comm_stream.run_on_comm_stream(_ar, input_)
++                finally:
++                    self._on_comm_stream = False
++
+         if self.xpu_communicator is not None and not self.xpu_communicator.disabled:
+             # Route through inplace_all_reduce custom op so Dynamo treats this as
+             # an opaque call and does not decompose it into _c10d_functional primitives
+diff --git a/python/sglang/srt/environ.py b/python/sglang/srt/environ.py
+index 2cfb74e62..d8c2dcdf0 100644
+--- a/python/sglang/srt/environ.py
++++ b/python/sglang/srt/environ.py
+@@ -1133,6 +1133,25 @@ class Envs:
+     SGLANG_ROCM_MIMO_FUSED_FRONT = EnvBool(False)
+     # MiMo-V2.6 on gfx950: small-M bf16 x fp32 router GEMV in MoEGate (M <= 32).
+     SGLANG_MIMO_ROUTER_SMALLM = EnvBool(False)
++    # MiMo-V2 prefill: run the two TBO halves of an extend batch on two streams (stream-parallel micro-batches),
++    # with large TP all-reduces on a dedicated communication stream, so one half's all-reduce overlaps the other
++    # half's compute. Needs --enable-two-batch-overlap (only extend batches are split under this flag).
++    SGLANG_MIMO_PREFILL_STREAM_SPLIT = EnvBool(False)
++    # CUs reserved for that communication stream (0: no CU mask, the stream gets high priority instead).
++    SGLANG_PREFILL_AR_COMM_CUS = EnvInt(32)
++    # Smallest all-reduce (bytes) that goes to the communication stream inside the split region.
++    SGLANG_PREFILL_AR_ASYNC_MIN_BYTES = EnvInt(16 * 1024 * 1024)
++    # In that region use aiter's FlyDSL mesh all-reduce with the fp16 wire format (no quantization; one rounding to
++    # bf16) on a grid of this many workgroups instead of the TP group's usual backend (RCCL / custom all-reduce).
++    # 0: off. 64 with 32 comm CUs measured best.
++    SGLANG_PREFILL_AR_FLY_FP16_GRID = EnvInt(0)
++    # In the stream-split region, use our custom 32-CU (1 CU/SE) bf16 two-shot mesh all-reduce with fp32
++    # accumulation instead of RCCL (tile_ar_bf16_gfx950.hip).
++    SGLANG_PREFILL_AR_CUSTOM_BF16 = EnvBool(False)
++    # Smallest extend batch (tokens) the stream split takes. 32768: whole 32K chunks only (half 16384); smaller
++    # halves reach GEMM rows a model's tables may not serve well (e.g. bf16 N6144 K2048 at M 8192 picks a FlyDSL
++    # tile that fails to launch on gfx950 with the current AITER).
++    SGLANG_MIMO_PREFILL_SPLIT_MIN_TOKENS = EnvInt(32768)
+     # gfx950, ROCM_QUICK_REDUCE_QUANTIZATION=INT4: run QuickReduce through aiter's
+     # QuickAllReduce dispatcher (FlyDSL INT4) instead of SGLang's HIP INT4 kernel.
+     SGLANG_USE_AITER_FLYDSL_QUICK_REDUCE = EnvBool(False)
+diff --git a/python/sglang/srt/model_executor/forward_batch_info.py b/python/sglang/srt/model_executor/forward_batch_info.py
+index 5267044a8..5deb797ee 100644
+--- a/python/sglang/srt/model_executor/forward_batch_info.py
++++ b/python/sglang/srt/model_executor/forward_batch_info.py
+@@ -2094,6 +2094,25 @@ class ForwardBatch(ForwardBatchDeepSeekMHAMixin):
+                 self.global_late_layer_num_tokens_cpu = late_rows
+                 self.global_late_layer_tail_graph_compatible = all(tail_graph_votes)
+ 
++        if (
++            envs.SGLANG_MIMO_PREFILL_STREAM_SPLIT.get()
++            and self.tbo_split_seq_index is None
++            and not model_runner.is_draft_worker
++            and self.forward_mode == ForwardMode.EXTEND
++            and self.extend_seq_lens_cpu is not None
++            and sum(self.extend_seq_lens_cpu) >= int(envs.SGLANG_MIMO_PREFILL_SPLIT_MIN_TOKENS.get())
++            and type(model_runner.attn_backend).__name__ == "TboAttnBackend"
++        ):
++            # Stream-parallel prefill (MiMo-V2): split large extend batches into two halves, every rank alike
++            # (same batch, same rule). The global TBO flag stays off, so decode is never split.
++            from sglang.srt.batch_overlap.two_batch_overlap import compute_split_seq_index
++
++            self.tbo_split_seq_index = compute_split_seq_index(
++                forward_mode=self.forward_mode,
++                num_tokens=sum(self.extend_seq_lens_cpu),
++                extend_lens=self.extend_seq_lens_cpu,
++                token_num_per_seq=None,
++            )
+         TboForwardBatchPreparer.prepare(
+             batch=self, is_draft_worker=model_runner.is_draft_worker
+         )
+diff --git a/python/sglang/srt/model_executor/model_runner_components/attention_backend_setup.py b/python/sglang/srt/model_executor/model_runner_components/attention_backend_setup.py
+index a76714f7d..38bc9ee2c 100644
+--- a/python/sglang/srt/model_executor/model_runner_components/attention_backend_setup.py
++++ b/python/sglang/srt/model_executor/model_runner_components/attention_backend_setup.py
+@@ -110,7 +110,37 @@ def build_attention_backends(*, model_runner: ModelRunner) -> AttentionBackends:
+         ),
+     )
+ 
+-    if get_exec().overlap.enable_two_batch_overlap and not model_runner.is_draft_worker:
++    from sglang.srt.environ import envs
++
++    import os
++
++    quick_reduce_on = os.environ.get("ROCM_QUICK_REDUCE_QUANTIZATION", "NONE") != "NONE"
++    stream_split = (
++        envs.SGLANG_MIMO_PREFILL_STREAM_SPLIT.get()
++        and not get_exec().overlap.enable_two_batch_overlap
++        and not model_runner.is_draft_worker
++        and not quick_reduce_on
++    )
++    if envs.SGLANG_MIMO_PREFILL_STREAM_SPLIT.get() and quick_reduce_on:
++        # Quick reduce runs a persistent kernel that needs all its workgroups resident at once; next to the other
++        # micro-batch's stream it deadlocks (seen: MiMo-V2.6 1M prefill hung). No split with quick reduce on.
++        logger.warning(
++            "SGLANG_MIMO_PREFILL_STREAM_SPLIT ignored: quick reduce is enabled "
++            "(ROCM_QUICK_REDUCE_QUANTIZATION=%s); the split needs a non-persistent all-reduce",
++            os.environ.get("ROCM_QUICK_REDUCE_QUANTIZATION"),
++        )
++    if stream_split:
++        # Stream-parallel prefill: per-half attention metadata for split extend batches only. The primary
++        # serves every other batch, and the children stay out of the CUDA-graph paths (decode is unchanged).
++        attn_backend = TboAttnBackend.init_new(
++            lambda: _build_resolved_backend(
++                model_runner=model_runner,
++                resolved=resolved,
++                init_new_workspace=False,
++            )
++        )
++        attn_backend.primary.tbo_supports_cuda_graph = False
++    elif get_exec().overlap.enable_two_batch_overlap and not model_runner.is_draft_worker:
+         attn_backend = TboAttnBackend.init_new(
+             lambda: _build_resolved_backend(
+                 model_runner=model_runner,
+diff --git a/python/sglang/srt/models/mimo_v2.py b/python/sglang/srt/models/mimo_v2.py
+index e3b77804a..578f62104 100644
+--- a/python/sglang/srt/models/mimo_v2.py
++++ b/python/sglang/srt/models/mimo_v2.py
+@@ -25,7 +25,10 @@ from torch import nn
+ 
+ from sglang.kernels.ops.gemm.bf16_fp32 import linear_bf16_fp32
+ from sglang.kernels.ops.gemm.router_bf16_fp32_gfx950 import try_router_bf16_fp32
+-from sglang.srt.batch_overlap.two_batch_overlap import model_forward_stages
++from sglang.srt.batch_overlap.two_batch_overlap import (
++    model_forward_stages,
++    model_forward_stream_split,
++)
+ from sglang.srt.configs.model_config import get_mimo_v2_fused_qkv_expected_tp_size
+ from sglang.srt.distributed.utils import get_group_rank_size
+ from sglang.srt.environ import envs
+@@ -1240,23 +1243,50 @@ class MiMoV2Model(nn.Module):
+             )
+ 
+         aux_hidden_states = AuxHiddenStatePacker(len(self.layers_to_capture))
+-        if forward_batch.can_run_tbo and not self.layers_to_capture:
++        stream_split = (
++            envs.SGLANG_MIMO_PREFILL_STREAM_SPLIT.get()
++            and forward_batch.can_run_tbo
++            and forward_batch.forward_mode.is_extend()
++            and not forward_batch.forward_mode.is_target_verify()
++        )
++        if forward_batch.can_run_tbo and (not self.layers_to_capture or stream_split):
+             tbo_start_layer = self.start_layer
+             tbo_end_layer = self.end_layer
+ 
+             # skip first layer for TBO when starting from layer 0
+             if self.start_layer == 0:
+                 layer = self.layers[0]
+-                hidden_states = layer(positions, hidden_states, forward_batch)
++                hidden_states = layer(
++                    positions,
++                    hidden_states,
++                    forward_batch,
++                    captured_last_layer_outputs=aux_hidden_states
++                    if 0 in self.layers_to_capture
++                    else None,
++                )
+                 tbo_start_layer = tbo_start_layer + 1
+ 
+-            hidden_states = model_forward_stages(
+-                layers=self.layers[tbo_start_layer:tbo_end_layer],
+-                enable_tbo=True,
+-                positions=positions,
+-                forward_batch=forward_batch,
+-                hidden_states=hidden_states,
+-            )
++            if stream_split:
++                hidden_states = model_forward_stream_split(
++                    layers=self.layers[tbo_start_layer:tbo_end_layer],
++                    positions=positions,
++                    forward_batch=forward_batch,
++                    hidden_states=hidden_states,
++                    capture_indices=[
++                        i - tbo_start_layer
++                        for i in self.layers_to_capture
++                        if tbo_start_layer <= i < tbo_end_layer
++                    ],
++                    aux_packer=aux_hidden_states,
++                )
++            else:
++                hidden_states = model_forward_stages(
++                    layers=self.layers[tbo_start_layer:tbo_end_layer],
++                    enable_tbo=True,
++                    positions=positions,
++                    forward_batch=forward_batch,
++                    hidden_states=hidden_states,
++                )
+         else:
+             for i in range(self.start_layer, self.end_layer):
+                 layer = self.layers[i]

@@ -45,6 +45,16 @@ index 00000000..e67fe895
 @@ -0,0 +1,2 @@
 +gfx,cu_num,M,N,K,bias,dtype,outdtype,scaleAB,bpreshuffle,libtype,solidx,splitK,us,kernelName,err_ratio,tflops,bw
 +gfx950,256,65536,6144,2048,False,torch.bfloat16,torch.bfloat16,False,False,asm,10,1,1175.4554,_ZN5aiter24bf16gemm_bf16_tn_256x256E,0.0,1403.09,934.88
+diff --git a/aiter/configs/model_configs/mimo_v2_5_pro_tuned_fmoe.csv b/aiter/configs/model_configs/mimo_v2_5_pro_tuned_fmoe.csv
+index 319880ec..7c0edd0a 100644
+--- a/aiter/configs/model_configs/mimo_v2_5_pro_tuned_fmoe.csv
++++ b/aiter/configs/model_configs/mimo_v2_5_pro_tuned_fmoe.csv
+@@ -24,3 +24,5 @@ gfx950,256,512,6144,2048,48,8,ActivationType.Silu,torch.bfloat16,torch.float8_e4
+ gfx950,256,1024,6144,2048,48,8,ActivationType.Silu,torch.bfloat16,torch.float8_e4m3fn,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0,32,0,101.8395,flydsl_moe1_afp8_wfp4_bf16_t32x128x256_w3_gui_fp8,0.0%,60.7366,flydsl_moe2_layout_afp8_wfp4_bf16_t32x256x128_atomic_nt_sbm32,0.0%,162.5761,0,0,0,475.53,11159.69,mimo_v2_6_ep8,0
+ gfx950,256,2048,6144,2048,48,8,ActivationType.Silu,torch.bfloat16,torch.float8_e4m3fn,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0,64,0,112.2311,flydsl_moe1_afp8_wfp4_bf16_t64x128x256_w3_gui_fp8,0.0%,66.2542,flydsl_moe2_layout_afp8_wfp4_bf16_t64x256x128_atomic_nt_sbm64,0.0%,178.4853,0,0,0,866.28,10178.19,mimo_v2_6_ep8,0
+ gfx950,256,32768,6144,2048,48,8,ActivationType.Silu,torch.bfloat16,torch.float8_e4m3fn,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0,128,0,706.7684,flydsl_moe1_afp8_wfp4_bf16_t128x256x256_gui_fp8,0.0%,505.545,flydsl_moe2_layout_afp8_wfp4_bf16_t64x256x128_atomic_sbm128,0.0%,1212.3134,0,0,0,2040.64,1556.89,mimo_v2_6_ep8,0
++gfx950,256,8192,6144,2048,48,8,ActivationType.Silu,torch.bfloat16,torch.float8_e4m3fn,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0,128,0,706.7684,flydsl_moe1_afp8_wfp4_bf16_t128x256x256_gui_fp8,0.0%,505.545,flydsl_moe2_layout_afp8_wfp4_bf16_t64x256x128_atomic_sbm128,0.0%,1212.3134,0,0,0,2040.64,1556.89,mimo_v2_6_ep8,0
++gfx950,256,16384,6144,2048,48,8,ActivationType.Silu,torch.bfloat16,torch.float8_e4m3fn,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0,128,0,706.7684,flydsl_moe1_afp8_wfp4_bf16_t128x256x256_gui_fp8,0.0%,505.545,flydsl_moe2_layout_afp8_wfp4_bf16_t64x256x128_atomic_sbm128,0.0%,1212.3134,0,0,0,2040.64,1556.89,mimo_v2_6_ep8,0
 diff --git a/aiter/configs/model_configs/minimax_m3_eagle_bf16_tuned_gemm.csv b/aiter/configs/model_configs/minimax_m3_eagle_bf16_tuned_gemm.csv
 index 6dae82c6..5e96d3a1 100644
 --- a/aiter/configs/model_configs/minimax_m3_eagle_bf16_tuned_gemm.csv
