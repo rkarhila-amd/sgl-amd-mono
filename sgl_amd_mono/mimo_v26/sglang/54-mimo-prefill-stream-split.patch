@@ -903,10 +903,10 @@ index 2cfb74e62..d8c2dcdf0 100644
      # QuickAllReduce dispatcher (FlyDSL INT4) instead of SGLang's HIP INT4 kernel.
      SGLANG_USE_AITER_FLYDSL_QUICK_REDUCE = EnvBool(False)
 diff --git a/python/sglang/srt/model_executor/forward_batch_info.py b/python/sglang/srt/model_executor/forward_batch_info.py
-index 5267044a8..5deb797ee 100644
+index 5267044a8..f4734060f 100644
 --- a/python/sglang/srt/model_executor/forward_batch_info.py
 +++ b/python/sglang/srt/model_executor/forward_batch_info.py
-@@ -2094,6 +2094,25 @@ class ForwardBatch(ForwardBatchDeepSeekMHAMixin):
+@@ -2094,6 +2094,26 @@ class ForwardBatch(ForwardBatchDeepSeekMHAMixin):
                  self.global_late_layer_num_tokens_cpu = late_rows
                  self.global_late_layer_tail_graph_compatible = all(tail_graph_votes)
  
@@ -916,7 +916,8 @@ index 5267044a8..5deb797ee 100644
 +            and not model_runner.is_draft_worker
 +            and self.forward_mode == ForwardMode.EXTEND
 +            and self.extend_seq_lens_cpu is not None
-+            and sum(self.extend_seq_lens_cpu) >= int(envs.SGLANG_MIMO_PREFILL_SPLIT_MIN_TOKENS.get())
++            and len(self.extend_seq_lens_cpu) == 1
++            and sum(self.extend_seq_lens_cpu) == int(envs.SGLANG_MIMO_PREFILL_SPLIT_MIN_TOKENS.get())
 +            and type(model_runner.attn_backend).__name__ == "TboAttnBackend"
 +        ):
 +            # Stream-parallel prefill (MiMo-V2): split large extend batches into two halves, every rank alike
