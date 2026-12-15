@@ -1,8 +1,8 @@
 diff --git a/python/sglang/srt/batch_overlap/two_batch_overlap.py b/python/sglang/srt/batch_overlap/two_batch_overlap.py
-index c0fd93038..70bd21082 100644
+index c0fd93038..a02d76185 100644
 --- a/python/sglang/srt/batch_overlap/two_batch_overlap.py
 +++ b/python/sglang/srt/batch_overlap/two_batch_overlap.py
-@@ -1014,6 +1014,234 @@ def model_forward_stages(
+@@ -1014,6 +1014,253 @@ def model_forward_stages(
      return hidden_states
  
  
@@ -91,14 +91,20 @@ index c0fd93038..70bd21082 100644
 +    unmasked_streams = (main, side)
 +    masked_streams = (comp_a, comp_b)
 +    prev_stream = [main, main]
-+    ev_pool = _stream_split_events.get(main.device)
-+    if ev_pool is None:
++    ev_ring = _stream_split_events.get(main.device)
++    if ev_ring is None:
 +        with torch.cuda.device(main.device):
-+            ev_pool = _stream_split_events[main.device] = (
-+                torch.cuda.Event(), torch.cuda.Event(), torch.cuda.Event()
-+            )
-+    ev_attn_a, ev_sw0, ev_sw1 = ev_pool
-+    ev_sw = (ev_sw0, ev_sw1)
++            # 256 triples (> 2 * 70 layers) so no hipEvent is re-recorded while a prior wait is still in flight on ROCm
++            ev_ring = _stream_split_events[main.device] = [
++                [(torch.cuda.Event(), torch.cuda.Event(), torch.cuda.Event()) for _ in range(256)],
++                0,
++            ]
++    ev_triples, ev_idx = ev_ring
++    def _next_ev():
++        nonlocal ev_idx
++        t = ev_triples[ev_idx]
++        ev_idx = (ev_idx + 1) % 256
++        return t
 +    from sglang.srt.layers.aux_hidden_states import AuxHiddenStatePacker
 +
 +    capture_indices = set(capture_indices)
@@ -120,6 +126,7 @@ index c0fd93038..70bd21082 100644
 +            fb.global_num_tokens_cpu,
 +        )
 +
++    ev_ag_b_prev = None
 +    with comm_stream_region():
 +        for j, layer in enumerate(layers):
 +            # SWA layers (60/70): run compute on 224-CU streams (7 CUs/SE) complementary to the 32-CU comm stream.
@@ -129,6 +136,8 @@ index c0fd93038..70bd21082 100644
 +            can_two_phase = hasattr(layer, "attn_boundary") and hasattr(layer, "ffn_boundary") and hasattr(layer, "self_attn") and hasattr(layer, "mlp")
 +
 +            if can_two_phase:
++                ev_attn_a, ev_sw0, ev_sw1 = _next_ev()
++                ev_sw = (ev_sw0, ev_sw1)
 +                # Phase 1: Attention (writes KV cache + o_proj) then immediately issue AR1 on comm_stream.
 +                # Half B waits for half A's self_attn (NOT AR1_A), so self_attn_B overlaps AR1_A.
 +                for i, part in enumerate(parts):
@@ -140,6 +149,10 @@ index c0fd93038..70bd21082 100644
 +                    fb = part["forward_batch"]
 +                    _set_dp(fb)
 +                    with torch.cuda.stream(s), forward_context(ctxs[i]):
++                        if i == 0 and ev_ag_b_prev is not None:
++                            # Serialize RCCL all_gather in attn_boundary.prepare across halves (A_j -> B_j -> A_{j+1})
++                            # so two streams never submit collectives to the same ncclComm_t out of order across ranks.
++                            s.wait_event(ev_ag_b_prev)
 +                        if i == 1:
 +                            s.wait_event(ev_attn_a)
 +                        h = layer.attn_boundary.prepare(
@@ -147,6 +160,9 @@ index c0fd93038..70bd21082 100644
 +                            fb,
 +                            capture_gathered=packers[i] if j in capture_indices else None,
 +                        )
++                        if i == 1:
++                            ev_ag_b_prev = _next_ev()[0]
++                            ev_ag_b_prev.record(s)
 +                        if h.shape[0] != 0:
 +                            h = layer.self_attn(
 +                                positions=part["positions"],
@@ -192,10 +208,13 @@ index c0fd93038..70bd21082 100644
 +                        if i == 0:
 +                            done_a = torch.cuda.Event()
 +                            done_a.record(s)
++    _, ev_end0, ev_end1 = _next_ev()
++    ev_end = (ev_end0, ev_end1)
 +    for i, s in enumerate(prev_stream):
 +        if s is not main:
-+            ev_sw[i].record(s)
-+            main.wait_event(ev_sw[i])
++            ev_end[i].record(s)
++            main.wait_event(ev_end[i])
++    ev_ring[1] = ev_idx
 +    # Keep raw HIP VRAM headroom (>= 2 GB) for ROCm/NCCL kernel scratch: multi-stream PyTorch caching
 +    # allocator pools can otherwise reserve all remaining VRAM (Available Free mem: 0 MB -> HSA_STATUS_ERROR_OUT_OF_RESOURCES).
 +    if torch.cuda.mem_get_info(main.device)[0] < (2 << 30):
@@ -239,10 +258,10 @@ index c0fd93038..70bd21082 100644
      residual: torch.Tensor,
 diff --git a/python/sglang/srt/distributed/device_communicators/comm_stream.py b/python/sglang/srt/distributed/device_communicators/comm_stream.py
 new file mode 100644
-index 000000000..e14673959
+index 000000000..3cd0554a0
 --- /dev/null
 +++ b/python/sglang/srt/distributed/device_communicators/comm_stream.py
-@@ -0,0 +1,339 @@
+@@ -0,0 +1,377 @@
 +"""All-reduces on a dedicated communication stream, for overlapping one micro-batch's all-reduce with another's
 +compute (MiMo-V2 stream-parallel prefill, SGLANG_MIMO_PREFILL_STREAM_SPLIT).
 +
@@ -266,6 +285,8 @@ index 000000000..e14673959
 +_comm_streams = {}
 +_comp_streams = {}
 +_comm_events = {}
++_rccl_state = {}
++_COMM_EV_RING = 512  # > 4 * 70 layers = 280 ARs/chunk; prevents ROCm hipEvent reuse while in flight
 +_active = 0
 +_fly = {}
 +_custom = {}
@@ -279,10 +300,40 @@ index 000000000..e14673959
 +        yield
 +    finally:
 +        _active -= 1
++        if _active == 0:
++            for st in _rccl_state.values():
++                st[2] = None
++                st[3] = None
 +
 +
 +def in_comm_stream_region() -> bool:
 +    return _active > 0
++
++
++@contextlib.contextmanager
++def rccl_ordered(device: torch.device):
++    """Serialize all non-custom collectives (RCCL/pynccl/ca_comm) across sA, sB, and comm_stream during
++    ``comm_stream_region()`` so two streams never submit collectives to the same communicator out of order
++    across ranks (which deadlocks ROCm/RCCL at 100% GPU use / 0% mem BW)."""
++    if _active <= 0:
++        yield
++        return
++    key = device.index if device.index is not None else torch.cuda.current_device()
++    st = _rccl_state.get(key)
++    if st is None:
++        with torch.cuda.device(key):
++            st = _rccl_state[key] = [[torch.cuda.Event() for _ in range(_COMM_EV_RING)], 0, None, None]
++    cur = torch.cuda.current_stream(device)
++    if st[2] is not None and st[3] != cur.cuda_stream:
++        cur.wait_event(st[2])
++    try:
++        yield
++    finally:
++        ev = st[0][st[1]]
++        st[1] = (st[1] + 1) % _COMM_EV_RING
++        ev.record(cur)
++        st[2] = ev
++        st[3] = cur.cuda_stream
 +
 +
 +def _hip_lib():
@@ -395,7 +446,7 @@ index 000000000..e14673959
 +class _CustomMeshAR32:
 +    """Multi-process 8-GPU IPC wrapper for tile_ar_bf16_gfx950.hip (32 WGs x 512 threads, exact fp32 sum)."""
 +
-+    SLOTS = 2
++    SLOTS = 4
 +    MAX_ELEMS = 16384 * 6144  # one 16K half of a 32K chunk
 +
 +    def __init__(self, group, device: torch.device):
@@ -560,15 +611,21 @@ index 000000000..e14673959
 +
 +def run_on_comm_stream(fn: Callable[[torch.Tensor], Optional[torch.Tensor]], input_: torch.Tensor):
 +    """``fn(input_)`` on the communication stream, ordered after the caller's stream and before its next work.
-+    Reuses two preallocated CUDA/HIP events per device instead of calling wait_stream (which allocates a new
-+    hipEvent / HSA signal on every call and can exhaust HSA signals over long 1M prefills)."""
++    Uses a fixed ring of preallocated CUDA/HIP events per device: avoids both HSA-signal exhaustion (from
++    allocating a new event per call) and ROCm hipEvent reuse deadlocks (recording an event while a prior
++    hipStreamWaitEvent on the same event is still in flight on the GPU)."""
 +    dev = input_.device
 +    key = dev.index if dev.index is not None else torch.cuda.current_device()
-+    evs = _comm_events.get(key)
-+    if evs is None:
++    ring = _comm_events.get(key)
++    if ring is None:
 +        with torch.cuda.device(key):
-+            evs = _comm_events[key] = (torch.cuda.Event(), torch.cuda.Event())
-+    ev_in, ev_out = evs
++            ring = _comm_events[key] = [
++                [(torch.cuda.Event(), torch.cuda.Event()) for _ in range(_COMM_EV_RING)],
++                0,
++            ]
++    pairs, idx = ring
++    ev_in, ev_out = pairs[idx]
++    ring[1] = (idx + 1) % _COMM_EV_RING
 +    caller = torch.cuda.current_stream(dev)
 +    comm = get_comm_stream(dev)
 +    ev_in.record(caller)
@@ -830,7 +887,7 @@ index 000000000..f7a6d4a33
 +    __syncthreads();
 +}
 diff --git a/python/sglang/srt/distributed/parallel_state.py b/python/sglang/srt/distributed/parallel_state.py
-index 93dc516d1..037483f72 100644
+index 93dc516d1..5bdd0addc 100644
 --- a/python/sglang/srt/distributed/parallel_state.py
 +++ b/python/sglang/srt/distributed/parallel_state.py
 @@ -519,6 +519,7 @@ class GroupCoordinator:
@@ -841,7 +898,7 @@ index 93dc516d1..037483f72 100644
          self.pynccl_comm: Optional[PyNcclCommunicator] = None
          if use_pynccl and self.world_size > 1:
              self.pynccl_comm = PyNcclCommunicator(
-@@ -778,6 +779,30 @@ class GroupCoordinator:
+@@ -778,6 +779,40 @@ class GroupCoordinator:
          if self.hpu_communicator is not None and not self.hpu_communicator.disabled:
              return self.hpu_communicator.all_reduce(input_)
  
@@ -863,15 +920,53 @@ index 93dc516d1..037483f72 100644
 +                        if out is not None:
 +                            return out
 +                        out = comm_stream.fly_fp16_allreduce(self, x)
-+                        return out if out is not None else self.all_reduce(x)
++                        if out is not None:
++                            return out
++                        with comm_stream.rccl_ordered(x.device):
++                            return self.all_reduce(x)
 +
 +                    return comm_stream.run_on_comm_stream(_ar, input_)
++                finally:
++                    self._on_comm_stream = False
++            if comm_stream.in_comm_stream_region() and input_.is_cuda:
++                self._on_comm_stream = True
++                try:
++                    with comm_stream.rccl_ordered(input_.device):
++                        return self.all_reduce(input_)
 +                finally:
 +                    self._on_comm_stream = False
 +
          if self.xpu_communicator is not None and not self.xpu_communicator.disabled:
              # Route through inplace_all_reduce custom op so Dynamo treats this as
              # an opaque call and does not decompose it into _c10d_functional primitives
+@@ -1200,6 +1235,15 @@ class GroupCoordinator:
+         self,
+         output: torch.Tensor,
+         input: torch.Tensor,
++    ) -> torch.Tensor:
++        from sglang.srt.distributed.device_communicators import comm_stream
++        with comm_stream.rccl_ordered(input.device) if input.is_cuda else contextlib.nullcontext():
++            return self._reduce_scatter_tensor_impl(output, input)
++
++    def _reduce_scatter_tensor_impl(
++        self,
++        output: torch.Tensor,
++        input: torch.Tensor,
+     ) -> torch.Tensor:
+         pynccl_comm = self.get_available_pynccl_comm()
+         if pynccl_comm is not None and (
+@@ -1394,6 +1438,11 @@ class GroupCoordinator:
+         return output
+ 
+     def _all_gather_into_tensor(self, output: torch.Tensor, input: torch.Tensor):
++        from sglang.srt.distributed.device_communicators import comm_stream
++        with comm_stream.rccl_ordered(input.device) if input.is_cuda else contextlib.nullcontext():
++            return self._all_gather_into_tensor_impl(output, input)
++
++    def _all_gather_into_tensor_impl(self, output: torch.Tensor, input: torch.Tensor):
+         # Custom all-gather (ROCm): AITER's, or carv2's on gfx1250 SPX TP2/TP4.
+         # Set SGLANG_USE_AITER_AG=0 to disable both.
+         # The communicator's should_custom_ag owns shape/layout validation
 diff --git a/python/sglang/srt/environ.py b/python/sglang/srt/environ.py
 index 2cfb74e62..d8c2dcdf0 100644
 --- a/python/sglang/srt/environ.py
