@@ -89,7 +89,12 @@ def enabled(default: bool = True) -> bool:
 
 def aot_supported() -> bool:
     """Whether this FlyDSL exports objects a process can load (``flyc.load_module``,
-    FlyDSL 0.5.1 and later): else the workers only warm FlyDSL's disk cache."""
+    FlyDSL 0.5.1 and later): else the workers only warm FlyDSL's disk cache.
+
+    TODO: drop the disk-cache path (FlyDSL 0.5.0) once SGLang's ROCm images build
+    gfx942 / gfx950 with an AITER commit that pins FlyDSL 0.5.1 or later (AITER of
+    2026-11-22 on; docker/rocm.Dockerfile's AITER_COMMIT_DEFAULT is 09497204a,
+    FlyDSL 0.5.0, as of 2026-12-16)."""
     import flydsl.compiler as flyc
 
     return hasattr(flyc, "load_module")
