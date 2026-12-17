@@ -67,6 +67,10 @@ def test_a_build_and_its_reuse_from_a_kept_directory(tmp_path):
     try:
         name = pool.submit(OK, _ok_kwargs())
         r = pool.wait([name], timeout=600)[name]
+        if not pb.aot_supported():
+            # FlyDSL without load_module: the build went into FlyDSL's disk cache
+            assert r and r.get("warmed") is True, r
+            return
         assert r and "path" in r, r
         assert os.path.getsize(r["path"]) > 0
         # only the finished object is under its name: no temporary left behind

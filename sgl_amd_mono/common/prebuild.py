@@ -38,6 +38,13 @@ Environment:
 - ``SGLANG_AMD_MONO_PREBUILD_TIMEOUT``: seconds the serving process waits for a step's
   objects (default 1800); what is not built by then compiles in the serving process.
 
+Older FlyDSL (before ``flyc.load_module`` and ``compile(..., compile_only=True)``,
+e.g. 0.5.0) cannot export and load: there a worker compiles into FlyDSL's own disk
+cache (``_compile_only``), which the workers and the serving process share
+(``FLYDSL_RUNTIME_CACHE_DIR``, which they inherit). The serving process then traces
+each launch at its first call but skips LLVM. ``aot_supported()`` tells the two
+apart; results of that mode carry ``warmed`` instead of ``path``.
+
 Every failure leaves the launcher on the JIT path: a build that raises, a worker that
 dies, a wait that times out, an object that does not load. The launcher then compiles
 at its first call, as without prebuilding.
@@ -78,6 +85,14 @@ def enabled(default: bool = True) -> bool:
     (the spec's choice)."""
     v = os.environ.get(ENV)
     return default if v is None else v == "1"
+
+
+def aot_supported() -> bool:
+    """Whether this FlyDSL exports objects a process can load (``flyc.load_module``,
+    FlyDSL 0.5.1 and later): else the workers only warm FlyDSL's disk cache."""
+    import flydsl.compiler as flyc
+
+    return hasattr(flyc, "load_module")
 
 
 def wait_timeout() -> float:
@@ -188,10 +203,11 @@ def _build_one(job: dict, out_dir: str) -> dict:
 
     t0 = time.time()
     name = job["name"]
+    aot = aot_supported()
     path = os.path.join(out_dir, name + ".o")
     with open(os.path.join(out_dir, name + ".lock"), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if os.path.exists(path):
+        if aot and os.path.exists(path):
             return dict(name=name, path=path, cached=True, done_at=time.time())
         module, _, attr = job["builder"].partition(":")
         fn = importlib.import_module(module)
@@ -201,8 +217,17 @@ def _build_one(job: dict, out_dir: str) -> dict:
         if isinstance(launch, tuple):
             launch = launch[0]
         names = [n for n in inspect.signature(launch.func).parameters if n != "stream"]
+        args = [DUMMY_ARG] * len(names)
         t1 = time.time()
-        cf = flyc.compile(launch, *([DUMMY_ARG] * len(names)), compile_only=True)
+        if not aot:
+            # FlyDSL's disk cache keeps the artifact; the serving process's first
+            # call of this launcher traces it and finds the artifact there
+            launch._compile_only(*args)
+            t2 = time.time()
+            return dict(
+                name=name, warmed=True, build_s=t1 - t0, compile_s=t2 - t1, done_at=t2
+            )
+        cf = flyc.compile(launch, *args, compile_only=True)
         t2 = time.time()
         tmp = tempfile.mkdtemp(prefix=f".{name}.", dir=out_dir)
         try:
@@ -397,6 +422,7 @@ class Pool:
                 out_dir = tempfile.mkdtemp(prefix=f"mono_prebuild_{tag}_")
                 self.temporary = True
         self.dir = out_dir
+        self.aot = aot_supported()
         from sgl_amd_mono.common import arch
 
         self.worker_env = {
@@ -479,7 +505,7 @@ class Pool:
                 name=name, builder=builder, kwargs=kwargs, submitted_at=time.time()
             )
             self._known[name] = job
-            if os.path.exists(os.path.join(self.dir, name + ".o")):
+            if self.aot and os.path.exists(os.path.join(self.dir, name + ".o")):
                 self._results[name] = dict(
                     name=name, path=os.path.join(self.dir, name + ".o"), cached=True
                 )
@@ -537,7 +563,7 @@ class Pool:
             res = list(self._results.values())
             return dict(
                 submitted=len(self._known),
-                done=sum(1 for r in res if "path" in r),
+                done=sum(1 for r in res if "path" in r or r.get("warmed")),
                 failed=sum(
                     1 for r in res if "error" in r and r["error"] != "cancelled"
                 ),
@@ -611,9 +637,12 @@ def build_and_attach(pool: Pool, entries) -> dict:
     pool.prioritize(names)
     res = pool.wait(names, timeout=wait_timeout())
     waited = time.time() - t0
-    attached = failed = 0
+    attached = failed = warmed = 0
     for (builder, kw), name in zip(entries, names):
         r = res.get(name) or {}
+        if r.get("warmed"):
+            warmed += 1  # in FlyDSL's disk cache: the launch traces, skips LLVM
+            continue
         if "path" not in r:
             failed += 1
             logger.warning(
@@ -634,7 +663,11 @@ def build_and_attach(pool: Pool, entries) -> dict:
         else:
             failed += 1
     return dict(
-        attached=attached, failed=failed, waited_s=waited, builds=len(set(names))
+        attached=attached,
+        failed=failed,
+        warmed=warmed,
+        waited_s=waited,
+        builds=len(set(names)),
     )
 
 

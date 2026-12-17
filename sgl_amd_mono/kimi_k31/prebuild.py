@@ -397,7 +397,7 @@ class ExactBuilds:
         uniq = set(names)
         hit = uniq & predicted
         st = pool.stats()
-        self.n_attached = self.n_failed = 0
+        self.n_attached = self.n_failed = self.n_warmed = 0
         self.wait_s = 0.0
         t_first = _STATE["t_first_tensor"]
         _say(
@@ -431,6 +431,9 @@ class ExactBuilds:
 
         for kind, idx, builder, kw, name in entries:
             r = res.get(name) or {}
+            if r.get("warmed"):
+                self.n_warmed += 1  # in FlyDSL's disk cache: traced at its launch
+                continue
             if "path" not in r:
                 self.n_failed += 1
                 logger.warning(
@@ -462,7 +465,8 @@ class ExactBuilds:
         last = max((r["done_at"] for r in rs), default=self.t0)
         pb.close_shared_pool()
         _say(
-            f"done: {self.n_attached} launchers loaded, {self.n_failed} compiled here; "
+            f"done: {self.n_attached} launchers loaded, {self.n_warmed} in FlyDSL's cache, "
+            f"{self.n_failed} compiled here; "
             f"{st['done']} objects built ({before} before the load ended), "
             f"{busy:.0f} worker-s; last built {last - self.t0:.0f} s after the load, "
             f"warmup waited {self.wait_s:.0f} s for objects"

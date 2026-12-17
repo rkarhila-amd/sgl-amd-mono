@@ -847,8 +847,8 @@ def _prebuild_narrow(layers: dict, tp_size: int) -> None:
     t0 = time.time()
     st = pb.build_and_attach(pool, entries)
     pb._say(
-        f"narrow: {st['builds']} builds, {st['attached']} loaded, {st['failed']} "
-        f"compiled here; waited {st['waited_s']:.0f} s, attached in "
+        f"narrow: {st['builds']} builds, {st['attached']} loaded, {st['warmed']} in "
+        f"FlyDSL's cache, {st['failed']} compiled here; waited {st['waited_s']:.0f} s, attached in "
         f"{time.time() - t0 - st['waited_s']:.0f} s"
     )
 
