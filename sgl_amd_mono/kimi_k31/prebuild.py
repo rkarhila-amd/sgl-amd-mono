@@ -42,8 +42,21 @@ SGLANG_READS = {
         "_merge_front_weights",
         "_may_fuse_kda_inproj",
         "set_dspark_layers_to_capture",
+        # read off the module (sys.modules) by the front prediction
+        "get_platform",
+        "_is_hip",
+        "_is_gfx95",
+        "use_aiter",
+        "envs",
+        "k3_ar_fusion",
     ),
+    "srt/environ.py": ("SGLANG_K3_SHARDED_MOE", "SGLANG_K3_AR_FUSION"),
+    "srt/layers/communication/k3_ar_fusion.py": ("enabled",),
+    "srt/model_executor/model_runner.py": ("spec_aux_config",),
 }
+# below this share of the exact plan predicted, the prediction has drifted from
+# SGLang's post-load decisions it repeats (_front_rows, _eligible, _in_proj_fmt)
+HIT_RATE_WARN = 0.9
 
 _STATE = dict(predicted=frozenset(), started=None, error=None, t_first_tensor=None)
 
@@ -52,7 +65,7 @@ def _say(msg):
     pb._say(f"k31: {msg}")
 
 
-def _local_ranks() -> int:
+def _tp_size() -> int:
     try:
         from sglang.srt.runtime_context import get_parallel
 
@@ -91,7 +104,7 @@ def start(model) -> None:
     jobs = predict(model, L)
     from sglang.srt.runtime_context import get_parallel
 
-    pool = pb.shared_pool(_local_ranks(), tag=f"r{get_parallel().tp_rank}")
+    pool = pb.shared_pool(_tp_size(), tag=f"r{get_parallel().tp_rank}")
     names = [pool.submit(builder, kw) for _, _, _, builder, kw in jobs]
     _STATE.update(predicted=frozenset(names), started=time.time())
     _say(
@@ -371,7 +384,7 @@ class ExactBuilds:
         self.wide = w
         predicted = _STATE["predicted"]
         self.reused = pb.has_shared_pool()
-        pool = pb.shared_pool(_local_ranks(), tag=f"r{w.rank}")
+        pool = pb.shared_pool(_tp_size(), tag=f"r{w.rank}")
         self.pool = pool
         self.by_bucket: dict = {}
         names = []
@@ -398,11 +411,21 @@ class ExactBuilds:
             )
             + f"; {st['workers']} workers"
         )
+        if predicted and len(hit) < HIT_RATE_WARN * len(uniq):
+            logger.warning(
+                "mono prebuild: the prediction made %d of the %d builds the exact plan "
+                "needs; kimi_k31.prebuild's copy of SGLang's post-load decisions has "
+                "drifted (the rest compile after the load)",
+                len(hit),
+                len(uniq),
+            )
 
     def attach_bucket(self, b) -> None:
         entries = self.by_bucket.get(b, [])
         t = time.time()
-        res = self.pool.wait([e[4] for e in entries])
+        # one deadline for the whole plan: what is not built by then compiles here
+        left = max(0.0, self.t0 + pb.wait_timeout() - time.time())
+        res = self.pool.wait([e[4] for e in entries], timeout=left)
         self.wait_s += time.time() - t
         import importlib
 
@@ -422,9 +445,10 @@ class ExactBuilds:
                 continue
             module, _, attr = builder.partition(":")
             launch = getattr(importlib.import_module(module), attr)(**kw)[0]
-            if getattr(launch, "_cf", None) is None:
-                pb.attach(launch, r["path"])
-            self.n_attached += 1
+            if pb.try_attach(launch, r["path"]):
+                self.n_attached += 1
+            else:
+                self.n_failed += 1
 
     def finish(self) -> None:
         st = self.pool.stats()

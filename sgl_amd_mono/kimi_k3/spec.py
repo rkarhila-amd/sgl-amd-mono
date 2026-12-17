@@ -769,8 +769,9 @@ def _model_disable_reasons(model, hf_config, copies: dict) -> list[str]:
     return reasons
 
 
-def _build_narrow(model, hf_config, ctx, narrow_widths):
-    """Pack every covered layer and compile the narrow (<= MAX_ROWS) widths."""
+def _build_narrow(model, hf_config, ctx, narrow_widths, prebuild=False):
+    """Pack every covered layer and compile the narrow (<= MAX_ROWS) widths
+    (``prebuild``: in the worker processes of ``common.prebuild``)."""
     from sglang.srt.runtime_context import get_parallel
 
     from sgl_amd_mono.kimi_k3.gfx950 import k1 as k1_mod
@@ -787,7 +788,8 @@ def _build_narrow(model, hf_config, ctx, narrow_widths):
         for i in _covered_layers(hf_config):
             packed = _weights(backbone.layers[i], i, rows, runner)
             layers.setdefault(rows, {})[i] = packed
-    _prebuild_narrow(layers, p.tp_size)
+    if prebuild:
+        _prebuild_narrow(layers, p.tp_size)
     for rows in narrow_widths:
         # FlyDSL compiles a launcher on its first call, and the first real call
         # is inside a CUDA graph capture, where compiling aborts the process.
@@ -823,8 +825,6 @@ def _prebuild_narrow(layers: dict, tp_size: int) -> None:
     from sgl_amd_mono.common import prebuild as pb
 
     pool = pb.shared_pool(tp_size, tag="narrow")
-    if pool is None:
-        return
     entries, seen = [], set()
     for packed_layers in layers.values():
         for packed in packed_layers.values():
@@ -853,8 +853,29 @@ def _prebuild_narrow(layers: dict, tp_size: int) -> None:
     )
 
 
-def _build(model, hf_config, ctx, *, use_wide: bool | None = None):
-    """Pack every covered layer and compile the narrow and (when reached) wide widths."""
+def _build(
+    model,
+    hf_config,
+    ctx,
+    *,
+    use_wide: bool | None = None,
+    prebuild: bool = False,
+):
+    """Pack every covered layer and compile the narrow and (when reached) wide widths.
+    ``prebuild``: compile them in worker processes (``common.prebuild``), the spec's
+    default; ``SGLANG_AMD_MONO_PREBUILD`` overrides it either way."""
+    from sgl_amd_mono.common import prebuild as pb
+
+    try:
+        return _build_kernels(
+            model, hf_config, ctx, use_wide=use_wide, prebuild=pb.enabled(prebuild)
+        )
+    finally:
+        # the workers exit and a temporary object directory goes, whatever happened
+        pb.close_shared_pool()
+
+
+def _build_kernels(model, hf_config, ctx, *, use_wide, prebuild):
     import time
 
     from sglang.srt.runtime_context import get_parallel
@@ -864,11 +885,10 @@ def _build(model, hf_config, ctx, *, use_wide: bool | None = None):
     pb._say("monokernel build: start")
     t0 = time.time()
     narrow_widths = tuple(w for w in ctx.widths if w <= MAX_ROWS)
-    narrow = _build_narrow(model, hf_config, ctx, narrow_widths)
+    narrow = _build_narrow(model, hf_config, ctx, narrow_widths, prebuild=prebuild)
     pb._say(f"monokernel build: narrow widths built in {time.time() - t0:.0f} s")
     wide_on = WIDE if use_wide is None else use_wide
     if not (wide_on and any(w > MAX_ROWS for w in ctx.widths)):
-        pb.close_shared_pool()
         return narrow
     from sgl_amd_mono.kimi_k31 import wide
 
@@ -885,7 +905,6 @@ def _build(model, hf_config, ctx, *, use_wide: bool | None = None):
             )
         # No wide launch to build (unsupported L or every routed width past MAX_ROWS
         # belongs to another L); those steps run SGLang's own backbone.
-        pb.close_shared_pool()
         return _WideBuilt(narrow, None)
 
     def mem():
@@ -911,6 +930,7 @@ def _build(model, hf_config, ctx, *, use_wide: bool | None = None):
         L=L,
         max_rows=max(served),
     )
+    w.prebuild = prebuild
     m1 = mem()
     w.warmup()
     m2 = mem()

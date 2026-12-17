@@ -31,16 +31,27 @@ Environment:
 - ``SGLANG_AMD_MONO_PREBUILD_WORKERS``: workers per rank (default: 3/4 of the CPUs
   shared by the local ranks, at most what memory allows).
 - ``SGLANG_AMD_MONO_PREBUILD_DIR``: where objects go (default: a fresh directory under
-  the system temp dir; a persistent directory makes later starts load them).
+  the system temp dir, removed when the pool closes; a persistent directory makes later
+  starts load them). Objects live under a digest of everything that decides the code:
+  the package's sources, the target (arch, resident grid, XNACK codegen) and the FlyDSL
+  build.
+- ``SGLANG_AMD_MONO_PREBUILD_TIMEOUT``: seconds the serving process waits for a step's
+  objects (default 1800); what is not built by then compiles in the serving process.
+
+Every failure leaves the launcher on the JIT path: a build that raises, a worker that
+dies, a wait that times out, an object that does not load. The launcher then compiles
+at its first call, as without prebuilding.
 """
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import importlib
 import logging
 import os
 import pickle
+import shutil
 import struct
 import subprocess
 import sys
@@ -54,6 +65,7 @@ logger = logging.getLogger(__name__)
 ENV = "SGLANG_AMD_MONO_PREBUILD"
 WORKERS_ENV = "SGLANG_AMD_MONO_PREBUILD_WORKERS"
 DIR_ENV = "SGLANG_AMD_MONO_PREBUILD_DIR"
+TIMEOUT_ENV = "SGLANG_AMD_MONO_PREBUILD_TIMEOUT"
 # measured peak RSS of a worker compiling a wide Kimi-K3.1 launch: about 1.2 GB
 WORKER_BYTES = 1_600_000_000
 # argument value for every launcher parameter at compile time: any non-zero value
@@ -61,8 +73,15 @@ WORKER_BYTES = 1_600_000_000
 DUMMY_ARG = 4096
 
 
-def enabled() -> bool:
-    return os.environ.get(ENV, "1") == "1"
+def enabled(default: bool = True) -> bool:
+    """Whether to prebuild: ``SGLANG_AMD_MONO_PREBUILD`` when set, else ``default``
+    (the spec's choice)."""
+    v = os.environ.get(ENV)
+    return default if v is None else v == "1"
+
+
+def wait_timeout() -> float:
+    return float(os.environ.get(TIMEOUT_ENV, "1800"))
 
 
 def _say(msg: str) -> None:
@@ -77,14 +96,55 @@ def _say(msg: str) -> None:
 _SOURCES_DIGEST = None
 
 
+# the environment variables that change the code a build compiles to, besides its
+# arguments: the target and the codegen switches arch.py and FlyDSL read
+_CODEGEN_ENV = (
+    "SGLANG_AMD_MONO_ARCH",
+    "SGLANG_AMD_MONO_BLOCKS",
+    "SGLANG_AMD_MONO_NO_XCNT",
+    "HSA_XNACK",
+    "LLVM_GFX1250_ANY_XNACK_CODEGEN",
+    "SGLANG_AMD_MONO_ROCM_LLVM",
+    "SGLANG_AMD_MONO_ROCM_LLVM_OPT",
+    "SGLANG_AMD_MONO_ROCM_LLVM_SCOPE",
+    "FLYDSL_COMPILE_LLVM_DIR",
+    "FLYDSL_GPU_ARCH",
+    "FLYDSL_COMPILE_ARCH",
+)
+
+
+def _flydsl_build_id() -> str:
+    """The installed FlyDSL build: its version and every file of the package (path,
+    size, modification time), so a development build under an unchanged version
+    still names new objects."""
+    import flydsl
+
+    h = hashlib.sha1(usedforsecurity=False)
+    h.update(str(getattr(flydsl, "__version__", "?")).encode())
+    root = Path(flydsl.__file__).resolve().parent
+    for p in sorted(root.rglob("*")):
+        if p.is_file() and "__pycache__" not in p.parts:
+            st = p.stat()
+            h.update(f"{p.relative_to(root)}:{st.st_size}:{st.st_mtime_ns}".encode())
+    return h.hexdigest()
+
+
 def _sources_digest() -> str:
-    """Digest of this package's Python sources and of FlyDSL's version."""
+    """Digest of everything a build's code depends on besides its arguments: this
+    package's sources, the target the kernels are built for (arch, the resident
+    grid ``BLOCKS`` that sizes their launch and their sync regions, XNACK codegen),
+    the codegen environment and the FlyDSL build. Objects of another target or
+    compiler never share a directory."""
     global _SOURCES_DIGEST
     if _SOURCES_DIGEST is None:
-        import flydsl
+        from sgl_amd_mono.common import arch
 
         h = hashlib.sha1(usedforsecurity=False)
-        h.update(str(getattr(flydsl, "__version__", "?")).encode())
+        h.update(f"arch={arch.ARCH} blocks={arch.BLOCKS} wave={arch.WAVE}".encode())
+        h.update(f"no_xcnt={getattr(arch, 'NO_XCNT', None)}".encode())
+        for k in _CODEGEN_ENV:
+            h.update(f"{k}={os.environ.get(k)}".encode())
+        h.update(_flydsl_build_id().encode())
         root = Path(__file__).resolve().parents[1]
         for p in sorted(root.rglob("*.py")):
             h.update(str(p.relative_to(root)).encode())
@@ -117,28 +177,46 @@ def _write_frame(f, obj) -> None:
 
 
 def _build_one(job: dict, out_dir: str) -> dict:
+    """Build one job into ``<out_dir>/<name>.o``. Other processes (the other ranks'
+    workers, which share a persistent directory) may build the same name: a lock a
+    name makes one of them build it, and the object appears under its name only
+    when it is complete (exported under a temporary name, then renamed), so a
+    process that finds ``<name>.o`` finds a whole object."""
     import inspect
 
     import flydsl.compiler as flyc
 
     t0 = time.time()
-    module, _, attr = job["builder"].partition(":")
-    fn = importlib.import_module(module)
-    for part in attr.split("."):
-        fn = getattr(fn, part)
-    launch = fn(**job["kwargs"])
-    if isinstance(launch, tuple):
-        launch = launch[0]
-    names = [n for n in inspect.signature(launch.func).parameters if n != "stream"]
-    t1 = time.time()
-    cf = flyc.compile(launch, *([DUMMY_ARG] * len(names)), compile_only=True)
-    t2 = time.time()
     name = job["name"]
-    cf.export_to_c(out_dir, name, function_prefix=name)
-    t3 = time.time()
+    path = os.path.join(out_dir, name + ".o")
+    with open(os.path.join(out_dir, name + ".lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if os.path.exists(path):
+            return dict(name=name, path=path, cached=True, done_at=time.time())
+        module, _, attr = job["builder"].partition(":")
+        fn = importlib.import_module(module)
+        for part in attr.split("."):
+            fn = getattr(fn, part)
+        launch = fn(**job["kwargs"])
+        if isinstance(launch, tuple):
+            launch = launch[0]
+        names = [n for n in inspect.signature(launch.func).parameters if n != "stream"]
+        t1 = time.time()
+        cf = flyc.compile(launch, *([DUMMY_ARG] * len(names)), compile_only=True)
+        t2 = time.time()
+        tmp = tempfile.mkdtemp(prefix=f".{name}.", dir=out_dir)
+        try:
+            cf.export_to_c(tmp, name, function_prefix=name)
+            os.replace(
+                os.path.join(tmp, name + ".h"), os.path.join(out_dir, name + ".h")
+            )
+            os.replace(os.path.join(tmp, name + ".o"), path)  # last: publishes it
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        t3 = time.time()
     return dict(
         name=name,
-        path=os.path.join(out_dir, name + ".o"),
+        path=path,
         build_s=t1 - t0,
         compile_s=t2 - t1,
         export_s=t3 - t2,
@@ -201,6 +279,23 @@ def worker_main(job_fd: int, result_fd: int, out_dir: str) -> None:
 
 
 # ---------------------------------------------------------------- the serving side
+def local_ranks(tp_size: int) -> int:
+    """Ranks on this node: the GPUs this process can see (each rank of a node sees the
+    node's GPUs), at most the TP size. A TP group across nodes has fewer ranks a
+    node than its size."""
+    n = 0
+    try:
+        import torch
+
+        n = torch.cuda.device_count()
+    except Exception:  # noqa: BLE001
+        pass
+    v = os.environ.get("LOCAL_WORLD_SIZE")
+    if v:
+        n = int(v)
+    return max(1, min(tp_size, n) if n else tp_size)
+
+
 def _default_workers(local_ranks: int) -> int:
     v = os.environ.get(WORKERS_ENV)
     if v:
@@ -293,12 +388,14 @@ class Pool:
 
     def __init__(self, workers: int, out_dir: str | None = None, tag: str = ""):
         base = os.environ.get(DIR_ENV)
+        self.temporary = False
         if out_dir is None:
             if base:
                 out_dir = os.path.join(base, _sources_digest())
                 os.makedirs(out_dir, exist_ok=True)
             else:
                 out_dir = tempfile.mkdtemp(prefix=f"mono_prebuild_{tag}_")
+                self.temporary = True
         self.dir = out_dir
         from sgl_amd_mono.common import arch
 
@@ -466,6 +563,18 @@ class Pool:
             if w.proc.poll() is None:
                 w.proc.terminate()
 
+    def shutdown(self) -> None:
+        """Stop the workers (a job still running is abandoned) and remove a temporary
+        object directory. A loaded object is linked in memory and needs no file."""
+        self.close()
+        for w in list(self.workers):
+            try:
+                w.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                w.proc.kill()
+        if self.temporary:
+            shutil.rmtree(self.dir, ignore_errors=True)
+
 
 # ---------------------------------------------------------------- one pool a process
 # A spec starts it when the weights start loading (a prediction) or at its build; every
@@ -473,13 +582,12 @@ class Pool:
 _SHARED: Pool | None = None
 
 
-def shared_pool(local_ranks: int, tag: str = "") -> Pool | None:
-    """This process's pool, started on the first call; None when prebuilding is off."""
+def shared_pool(tp_size: int, tag: str = "") -> Pool:
+    """This process's pool, started on the first call with the workers of this rank's
+    share of the node (``local_ranks``). The caller decides whether to prebuild."""
     global _SHARED
-    if not enabled():
-        return None
     if _SHARED is None:
-        _SHARED = Pool(_default_workers(local_ranks), tag=tag)
+        _SHARED = Pool(_default_workers(local_ranks(tp_size)), tag=tag)
     return _SHARED
 
 
@@ -490,7 +598,7 @@ def has_shared_pool() -> bool:
 def close_shared_pool() -> None:
     global _SHARED
     if _SHARED is not None:
-        _SHARED.close()
+        _SHARED.shutdown()
         _SHARED = None
 
 
@@ -501,7 +609,7 @@ def build_and_attach(pool: Pool, entries) -> dict:
     t0 = time.time()
     names = [pool.submit(builder, kw) for builder, kw in entries]
     pool.prioritize(names)
-    res = pool.wait(names)
+    res = pool.wait(names, timeout=wait_timeout())
     waited = time.time() - t0
     attached = failed = 0
     for (builder, kw), name in zip(entries, names):
@@ -521,9 +629,10 @@ def build_and_attach(pool: Pool, entries) -> dict:
         launch = getattr(importlib.import_module(module), attr)(**kw)
         if isinstance(launch, tuple):
             launch = launch[0]
-        if getattr(launch, "_cf", None) is None:
-            attach(launch, r["path"])
-        attached += 1
+        if try_attach(launch, r["path"]):
+            attached += 1
+        else:
+            failed += 1
     return dict(
         attached=attached, failed=failed, waited_s=waited, builds=len(set(names))
     )
@@ -535,6 +644,24 @@ def attach(launch, path: str) -> None:
     import flydsl.compiler as flyc
 
     launch._cf = flyc.load_module(path)
+
+
+def try_attach(launch, path: str) -> bool:
+    """``attach``, or False with the launcher left on the JIT path when the object
+    does not load (truncated, stale, built for another target)."""
+    if getattr(launch, "_cf", None) is not None:
+        return True
+    try:
+        attach(launch, path)
+        return True
+    except Exception as e:  # noqa: BLE001 - the launch compiles in place instead
+        logger.warning(
+            "mono prebuild: %s does not load (%s: %s); compiling it here",
+            path,
+            type(e).__name__,
+            e,
+        )
+        return False
 
 
 if __name__ == "__main__":

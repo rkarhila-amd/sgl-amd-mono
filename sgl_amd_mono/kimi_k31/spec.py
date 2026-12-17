@@ -107,7 +107,9 @@ def _model_disable_reasons(model, hf_config, copies: dict) -> list[str]:
 
 
 def _build(model, hf_config, ctx):
-    return k3._build(model, hf_config, ctx, use_wide=True)
+    # Kimi-K3.1's builds compile in worker processes while the weights load
+    # (kimi_k31.prebuild); SGLANG_AMD_MONO_PREBUILD=0 compiles them in place
+    return k3._build(model, hf_config, ctx, use_wide=True, prebuild=True)
 
 
 def _load_tensor(copies, model, name, tensor):

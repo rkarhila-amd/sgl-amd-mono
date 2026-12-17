@@ -1672,7 +1672,9 @@ class Wide:
         from sgl_amd_mono.common import prebuild as pb
         from sgl_amd_mono.kimi_k31 import prebuild as k31pb
 
-        if not pb.enabled() or _tl_dump():
+        # set by kimi_k3.spec._build (Kimi-K3.1 prebuilds by default, Kimi-K3 when
+        # SGLANG_AMD_MONO_PREBUILD=1)
+        if not getattr(self, "prebuild", pb.enabled(False)) or _tl_dump():
             return None
         captures = k31pb._runner_captures(self.bb)
         jobs = plan_jobs(
