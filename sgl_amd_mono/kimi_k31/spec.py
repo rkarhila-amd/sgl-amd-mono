@@ -110,6 +110,14 @@ def _build(model, hf_config, ctx):
     return k3._build(model, hf_config, ctx, use_wide=True)
 
 
+def _load_tensor(copies, model, name, tensor):
+    # the first checkpoint tensor starts compiling the predicted wide builds in
+    # worker processes while the rest of the weights load (kimi_k31.prebuild)
+    from sgl_amd_mono.kimi_k31 import prebuild
+
+    prebuild.on_load_tensor(copies, model, name, tensor)
+
+
 SPEC = msgspec.structs.replace(
     k3.SPEC,
     name="kimi_k31_hip",
@@ -138,4 +146,5 @@ SPEC = msgspec.structs.replace(
     model_disable_reasons=_model_disable_reasons,
     build=_build,
     config_disable_reasons=_config_disable_reasons,
+    load_tensor=_load_tensor,
 )
