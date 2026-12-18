@@ -789,7 +789,7 @@ def _build_narrow(model, hf_config, ctx, narrow_widths, prebuild=False):
             packed = _weights(backbone.layers[i], i, rows, runner)
             layers.setdefault(rows, {})[i] = packed
     if prebuild:
-        _prebuild_narrow(layers, p.tp_size)
+        _prebuild_narrow(layers, p.tp_size, p.tp_group.cpu_group)
     for rows in narrow_widths:
         # FlyDSL compiles a launcher on its first call, and the first real call
         # is inside a CUDA graph capture, where compiling aborts the process.
@@ -816,7 +816,7 @@ def _build_narrow(model, hf_config, ctx, narrow_widths, prebuild=False):
     return _Built(model, runner, layers, batches)
 
 
-def _prebuild_narrow(layers: dict, tp_size: int) -> None:
+def _prebuild_narrow(layers: dict, tp_size: int, group) -> None:
     """Compile every narrow launch (K1, the MLA front, K2 at each width) in the worker
     processes of ``common.prebuild`` and hand each launcher its object, so that
     ``_warmup`` only loads and launches. A build that fails compiles at its launch."""
@@ -825,6 +825,10 @@ def _prebuild_narrow(layers: dict, tp_size: int) -> None:
     from sgl_amd_mono.common import prebuild as pb
 
     pool = pb.shared_pool(tp_size, tag="narrow")
+    # every rank prebuilds, or none does: the attach step is a collective
+    if not pb.agree_all(group, pool is not None):
+        pb.close_shared_pool()
+        return
     entries, seen = [], set()
     for packed_layers in layers.values():
         for packed in packed_layers.values():
@@ -845,7 +849,7 @@ def _prebuild_narrow(layers: dict, tp_size: int) -> None:
                     seen.add((builder, key))
                     entries.append((builder, {"key": key}))
     t0 = time.time()
-    st = pb.build_and_attach(pool, entries)
+    st = pb.build_and_attach(pool, entries, group)
     pb._say(
         f"narrow: {st['builds']} builds, {st['attached']} loaded, {st['warmed']} in "
         f"FlyDSL's cache, {st['failed']} compiled here; waited {st['waited_s']:.0f} s, attached in "

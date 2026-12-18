@@ -105,6 +105,8 @@ def start(model) -> None:
     from sglang.srt.runtime_context import get_parallel
 
     pool = pb.shared_pool(_tp_size(), tag=f"r{get_parallel().tp_rank}")
+    if pool is None:
+        return
     names = [pool.submit(builder, kw) for _, _, _, builder, kw in jobs]
     _STATE.update(predicted=frozenset(names), started=time.time())
     _say(
@@ -379,12 +381,10 @@ class ExactBuilds:
     """The exact plan's builds: submitted to the pool (the predicted one, or a new
     one), and attached bucket by bucket."""
 
-    def __init__(self, w, jobs):
+    def __init__(self, w, jobs, pool):
         self.t0 = time.time()
         self.wide = w
         predicted = _STATE["predicted"]
-        self.reused = pb.has_shared_pool()
-        pool = pb.shared_pool(_tp_size(), tag=f"r{w.rank}")
         self.pool = pool
         self.by_bucket: dict = {}
         names = []
@@ -421,41 +421,26 @@ class ExactBuilds:
             )
 
     def attach_bucket(self, b) -> None:
+        """Wait for bucket b's objects and load them; a collective (the ranks agree on
+        which launchers compile in place)."""
         entries = self.by_bucket.get(b, [])
         t = time.time()
         # one deadline for the whole plan: what is not built by then compiles here
         left = max(0.0, self.t0 + pb.wait_timeout() - time.time())
         res = self.pool.wait([e[4] for e in entries], timeout=left)
         self.wait_s += time.time() - t
-        import importlib
-
-        for kind, idx, builder, kw, name in entries:
-            r = res.get(name) or {}
-            if r.get("warmed"):
-                self.n_warmed += 1  # in FlyDSL's disk cache: traced at its launch
-                continue
-            if "path" not in r:
-                self.n_failed += 1
-                logger.warning(
-                    "mono prebuild: %s b=%d layer %d: %s; compiling it here",
-                    kind,
-                    b,
-                    idx,
-                    r.get("error", "no result"),
-                )
-                if r.get("trace"):
-                    logger.warning("%s", r["trace"])
-                continue
-            module, _, attr = builder.partition(":")
-            launch = getattr(importlib.import_module(module), attr)(**kw)[0]
-            if pb.try_attach(launch, r["path"]):
-                self.n_attached += 1
-            else:
-                self.n_failed += 1
+        st = pb.load_agreed(
+            self.wide.group,
+            [(builder, kw, name) for _, _, builder, kw, name in entries],
+            res,
+        )
+        self.n_attached += st["attached"]
+        self.n_failed += st["failed"]
+        self.n_warmed += st["warmed"]
 
     def finish(self) -> None:
         st = self.pool.stats()
-        rs = [r for r in self.pool._results.values() if "done_at" in r]
+        rs = [r for r in self.pool.results_snapshot() if "done_at" in r]
         t_first = _STATE["t_first_tensor"]
         busy = sum(
             r.get("compile_s", 0) + r.get("build_s", 0) + r.get("export_s", 0)

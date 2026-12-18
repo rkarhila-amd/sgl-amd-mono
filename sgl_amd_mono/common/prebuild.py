@@ -25,11 +25,14 @@ builder, its arguments and the package's sources, so a job the serving process a
 for later under the same arguments finds the object a prediction already built; a
 prediction that missed costs only worker time.
 
-Environment:
+Workers per rank: 3/4 of the container's CPUs divided by this node's ranks, at most
+what memory allows. A plan waits at most ``WAIT_TIMEOUT_S`` for its objects; what is
+not built by then compiles in the serving process.
 
-- ``SGLANG_AMD_MONO_PREBUILD``: ``1`` (default) on, ``0`` off.
-- ``SGLANG_AMD_MONO_PREBUILD_WORKERS``: workers per rank (default: 3/4 of the CPUs
-  shared by the local ranks, at most what memory allows).
+Environment (test hooks; serving sets neither):
+
+- ``SGLANG_AMD_MONO_PREBUILD``: ``0`` compiles every launch in the serving process as
+  before; ``1`` prebuilds where the spec does not by default (Kimi-K3).
 - ``SGLANG_AMD_MONO_PREBUILD_DIR``: where objects go (default: a fresh directory under
   the system temp dir, removed when the pool closes; a persistent directory makes later
   starts load them). Objects live under a digest of everything that decides the code:
@@ -37,9 +40,8 @@ Environment:
   build. The FlyDSL build is identified by its installed files' paths, sizes and
   modification times, so reinstalling even the same FlyDSL version (a rebuilt image)
   starts a new, cold directory: safe, but a kept directory does not carry over to a
-  rebuilt image.
-- ``SGLANG_AMD_MONO_PREBUILD_TIMEOUT``: seconds the serving process waits for a step's
-  objects (default 1800); what is not built by then compiles in the serving process.
+  rebuilt image. AITER's FlyDSL helpers, which the builders import, are hashed the
+  same way.
 
 Older FlyDSL (before ``flyc.load_module`` and ``compile(..., compile_only=True)``,
 e.g. 0.5.0) cannot export and load: there a worker compiles into FlyDSL's own disk
@@ -48,13 +50,16 @@ cache (``_compile_only``), which the workers and the serving process share
 each launch at its first call but skips LLVM. ``aot_supported()`` tells the two
 apart; results of that mode carry ``warmed`` instead of ``path``.
 
-Every failure leaves the launcher on the JIT path: a build that raises, a worker that
-dies, a wait that times out, an object that does not load. The launcher then compiles
-at its first call, as without prebuilding.
+Every failure leaves the launcher on the JIT path: a pool that does not start, a
+build that raises, a worker that dies, a wait that times out, an object that does not
+load. The launcher then compiles at its first call, as without prebuilding. Which
+launchers load an object is agreed across the TP group (``agree_failed``), so every
+rank compiles the same ones in place.
 """
 
 from __future__ import annotations
 
+import atexit
 import fcntl
 import hashlib
 import importlib
@@ -73,14 +78,19 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 ENV = "SGLANG_AMD_MONO_PREBUILD"
-WORKERS_ENV = "SGLANG_AMD_MONO_PREBUILD_WORKERS"
 DIR_ENV = "SGLANG_AMD_MONO_PREBUILD_DIR"
-TIMEOUT_ENV = "SGLANG_AMD_MONO_PREBUILD_TIMEOUT"
+# share of the container's CPUs the workers of all local ranks take together
+CPU_SHARE = 0.75
+# the longest a plan waits for its objects; what is not built by then compiles in place
+WAIT_TIMEOUT_S = 1800.0
 # measured peak RSS of a worker compiling a wide Kimi-K3.1 launch: about 1.2 GB
 WORKER_BYTES = 1_600_000_000
 # argument value for every launcher parameter at compile time: any non-zero value
 # (all-zero arguments fold into code LLVM cannot select)
 DUMMY_ARG = 4096
+# the launcher parameter annotations a dummy value stands in for: values packed at run
+# time, never baked into the code
+RUNTIME_ARGS = ("Int32", "Int64")
 
 
 def enabled(default: bool = True) -> bool:
@@ -104,14 +114,14 @@ def aot_supported() -> bool:
 
 
 def wait_timeout() -> float:
-    return float(os.environ.get(TIMEOUT_ENV, "1800"))
+    return WAIT_TIMEOUT_S
 
 
 def _say(msg: str) -> None:
     import torch.distributed as dist
 
     rank = dist.get_rank() if dist.is_available() and dist.is_initialized() else 0
-    if rank == 0 or os.environ.get("SGLANG_AMD_MONO_PREBUILD_VERBOSE") == "1":
+    if rank == 0:
         print(f"[mono prebuild r{rank} t={time.time():.1f}] {msg}", flush=True)
 
 
@@ -136,20 +146,35 @@ _CODEGEN_ENV = (
 )
 
 
-def _flydsl_build_id() -> str:
-    """The installed FlyDSL build: its version and every file of the package (path,
-    size, modification time), so a development build under an unchanged version
-    still names new objects."""
-    import flydsl
-
+def _files_id(root: Path) -> str:
+    """Every file under ``root`` (path, size, modification time)."""
     h = hashlib.sha1(usedforsecurity=False)
-    h.update(str(getattr(flydsl, "__version__", "?")).encode())
-    root = Path(flydsl.__file__).resolve().parent
     for p in sorted(root.rglob("*")):
         if p.is_file() and "__pycache__" not in p.parts:
             st = p.stat()
             h.update(f"{p.relative_to(root)}:{st.st_size}:{st.st_mtime_ns}".encode())
     return h.hexdigest()
+
+
+def _flydsl_build_id() -> str:
+    """The installed FlyDSL build: its version and every file of the package, so a
+    development build under an unchanged version still names new objects."""
+    import flydsl
+
+    root = Path(flydsl.__file__).resolve().parent
+    return f"{getattr(flydsl, '__version__', '?')}:{_files_id(root)}"
+
+
+def _aiter_flydsl_id() -> str:
+    """AITER's FlyDSL helpers (``aiter/ops/flydsl``), which the builders import, found
+    without importing AITER."""
+    import importlib.util
+
+    spec = importlib.util.find_spec("aiter")
+    if spec is None or not spec.submodule_search_locations:
+        return "none"
+    root = Path(list(spec.submodule_search_locations)[0]) / "ops" / "flydsl"
+    return _files_id(root) if root.is_dir() else "none"
 
 
 def _sources_digest() -> str:
@@ -168,6 +193,7 @@ def _sources_digest() -> str:
         for k in _CODEGEN_ENV:
             h.update(f"{k}={os.environ.get(k)}".encode())
         h.update(_flydsl_build_id().encode())
+        h.update(_aiter_flydsl_id().encode())
         root = Path(__file__).resolve().parents[1]
         for p in sorted(root.rglob("*.py")):
             h.update(str(p.relative_to(root)).encode())
@@ -199,14 +225,35 @@ def _write_frame(f, obj) -> None:
     f.flush()
 
 
+def runtime_params(launch, what: str = "launcher") -> list:
+    """The launcher's parameters but the stream, which must all be runtime
+    ``Int32`` / ``Int64`` arguments: a ``Constexpr`` or type parameter would be baked
+    into the object with the dummy value, so such a launcher is refused (it then
+    compiles in place)."""
+    import inspect
+
+    params = [
+        p for n, p in inspect.signature(launch.func).parameters.items() if n != "stream"
+    ]
+    bad = [
+        p.name
+        for p in params
+        if getattr(p.annotation, "__name__", str(p.annotation)) not in RUNTIME_ARGS
+    ]
+    if bad:
+        raise TypeError(
+            f"{what}: parameters {bad} are not runtime Int32/Int64 arguments; "
+            "this launcher compiles in place"
+        )
+    return [p.name for p in params]
+
+
 def _build_one(job: dict, out_dir: str) -> dict:
     """Build one job into ``<out_dir>/<name>.o``. Other processes (the other ranks'
     workers, which share a persistent directory) may build the same name: a lock a
     name makes one of them build it, and the object appears under its name only
     when it is complete (exported under a temporary name, then renamed), so a
     process that finds ``<name>.o`` finds a whole object."""
-    import inspect
-
     import flydsl.compiler as flyc
 
     t0 = time.time()
@@ -224,7 +271,7 @@ def _build_one(job: dict, out_dir: str) -> dict:
         launch = fn(**job["kwargs"])
         if isinstance(launch, tuple):
             launch = launch[0]
-        names = [n for n in inspect.signature(launch.func).parameters if n != "stream"]
+        names = runtime_params(launch, job["builder"])
         args = [DUMMY_ARG] * len(names)
         t1 = time.time()
         if not aot:
@@ -291,6 +338,13 @@ def worker_main(job_fd: int, result_fd: int, out_dir: str) -> None:
         os.sched_setaffinity(0, _all_cpus())
     except (AttributeError, OSError):
         pass
+    # the serving process routes this package's codegen through an external ROCm LLVM
+    # when asked (sgl_amd_mono.register_specs); the workers must compile the same way
+    llvm_dir = os.environ.get("SGLANG_AMD_MONO_ROCM_LLVM")
+    if llvm_dir:
+        from sgl_amd_mono.common import rocm_codegen
+
+        rocm_codegen.install(llvm_dir)
     jobs = os.fdopen(job_fd, "rb")
     results = os.fdopen(result_fd, "wb")
     _write_frame(results, dict(ready=os.getpid(), at=time.time()))
@@ -330,13 +384,10 @@ def local_ranks(tp_size: int) -> int:
 
 
 def _default_workers(local_ranks: int) -> int:
-    v = os.environ.get(WORKERS_ENV)
-    if v:
-        return max(1, int(v))
     # not this process's affinity: SGLang pins each rank to a few CPUs, and the
     # workers take every CPU of the host (_all_cpus)
     cpus = len(_all_cpus())
-    n = max(1, int(cpus * 0.75) // max(1, local_ranks))
+    n = max(1, int(cpus * CPU_SHARE) // max(1, local_ranks))
     try:
         with open("/proc/meminfo") as f:
             avail = next(
@@ -380,10 +431,10 @@ class _Worker:
         log.close()
         self.jobs = os.fdopen(self._job_w, "wb")
         self.results = os.fdopen(self._res_r, "rb")
+        # started by the pool once its worker list exists (_worker_died reads it)
         self.thread = threading.Thread(
             target=self._run, name=f"mono-prebuild-{idx}", daemon=True
         )
-        self.thread.start()
 
     def _run(self):
         ready = _read_frame(self.results)
@@ -398,9 +449,9 @@ class _Worker:
             try:
                 _write_frame(self.jobs, job)
                 res = _read_frame(self.results)
-            except (BrokenPipeError, OSError) as e:
+            except Exception as e:  # noqa: BLE001 - a pipe, a frame or a pickle
                 res = None
-                err = str(e)
+                err = f"{type(e).__name__}: {e}"
             else:
                 err = "exited"
             if res is None:
@@ -452,7 +503,15 @@ class Pool:
         self.started_at = time.time()
         self.first_ready_at = None
         self.n_workers = workers
-        self.workers = [_Worker(self, i) for i in range(workers)]
+        self.workers = []
+        try:
+            for i in range(workers):
+                self.workers.append(_Worker(self, i))
+        except BaseException:
+            self.terminate()
+            raise
+        for w in self.workers:
+            w.thread.start()
 
     # -- called by worker threads
     def _mark_ready(self, ready):
@@ -566,6 +625,11 @@ class Pool:
         with self._lock:
             return self._results.get(name)
 
+    def results_snapshot(self) -> list:
+        """The results so far, copied under the lock (worker threads may still add)."""
+        with self._lock:
+            return list(self._results.values())
+
     def stats(self) -> dict:
         with self._lock:
             res = list(self._results.values())
@@ -623,12 +687,22 @@ class Pool:
 _SHARED: Pool | None = None
 
 
-def shared_pool(tp_size: int, tag: str = "") -> Pool:
+def shared_pool(tp_size: int, tag: str = ""):
     """This process's pool, started on the first call with the workers of this rank's
-    share of the node (``local_ranks``). The caller decides whether to prebuild."""
+    share of the node (``local_ranks``); None when it cannot start (an unwritable
+    directory, a process limit), and the builds then compile in place. The caller
+    decides whether to prebuild."""
     global _SHARED
     if _SHARED is None:
-        _SHARED = Pool(_default_workers(local_ranks(tp_size)), tag=tag)
+        try:
+            _SHARED = Pool(_default_workers(local_ranks(tp_size)), tag=tag)
+        except Exception as e:  # noqa: BLE001 - prebuilding is an optimization
+            logger.warning(
+                "mono prebuild: the worker pool did not start (%s: %s); compiling in place",
+                type(e).__name__,
+                e,
+            )
+            return None
     return _SHARED
 
 
@@ -639,27 +713,58 @@ def has_shared_pool() -> bool:
 def close_shared_pool() -> None:
     global _SHARED
     if _SHARED is not None:
-        _SHARED.shutdown()
-        _SHARED = None
+        pool, _SHARED = _SHARED, None
+        pool.shutdown()
 
 
-def build_and_attach(pool: Pool, entries) -> dict:
-    """Submit ``entries`` (``(builder, kwargs)``), wait for them and hand each launcher
-    its object. Returns counts and the time waited; a failed build stays on the JIT
-    path (its launcher compiles at its first call, as without prebuilding)."""
-    t0 = time.time()
-    names = [pool.submit(builder, kw) for builder, kw in entries]
-    pool.prioritize(names)
-    res = pool.wait(names, timeout=wait_timeout())
-    waited = time.time() - t0
-    attached = failed = warmed = 0
-    for (builder, kw), name in zip(entries, names):
+# a server that exits (a refused spec, a failed load) takes its workers and a
+# temporary object directory with it
+atexit.register(close_shared_pool)
+
+
+# ---------------------------------------------------------------- agreed across ranks
+def _gather(group, obj) -> list:
+    import torch.distributed as dist
+
+    if group is None or not (dist.is_available() and dist.is_initialized()):
+        return [obj]
+    out = [None] * dist.get_world_size(group)
+    dist.all_gather_object(out, obj, group=group)
+    return out
+
+
+def agree_all(group, ok: bool) -> bool:
+    """True when every rank of ``group`` says ``ok`` (a collective)."""
+    return all(_gather(group, bool(ok)))
+
+
+def agree_failed(group, failed) -> set:
+    """The union of every rank's failed entry indices (a collective): a launcher
+    compiles in place on every rank when it does on one."""
+    return set().union(*_gather(group, set(failed)))
+
+
+def _resolve(builder: str, kw: dict):
+    module, _, attr = builder.partition(":")
+    launch = getattr(importlib.import_module(module), attr)(**kw)
+    return launch[0] if isinstance(launch, tuple) else launch
+
+
+def load_agreed(group, entries, res) -> dict:
+    """Load the objects of ``entries`` (``(builder, kwargs, name)``, in the same order
+    on every rank) and hand them to their launchers, except those that failed on any
+    rank: those compile in place everywhere (AGENTS.md, ranks decide alike). Returns
+    counts."""
+    import flydsl.compiler as flyc
+
+    loaded, failed, warmed = {}, set(), 0
+    for i, (builder, kw, name) in enumerate(entries):
         r = res.get(name) or {}
         if r.get("warmed"):
             warmed += 1  # in FlyDSL's disk cache: the launch traces, skips LLVM
             continue
         if "path" not in r:
-            failed += 1
+            failed.add(i)
             logger.warning(
                 "mono prebuild: %s(%s): %s; compiling it here",
                 builder,
@@ -669,21 +774,40 @@ def build_and_attach(pool: Pool, entries) -> dict:
             if r.get("trace"):
                 logger.warning("%s", r["trace"])
             continue
-        module, _, attr = builder.partition(":")
-        launch = getattr(importlib.import_module(module), attr)(**kw)
-        if isinstance(launch, tuple):
-            launch = launch[0]
-        if try_attach(launch, r["path"]):
+        launch = _resolve(builder, kw)
+        if getattr(launch, "_cf", None) is not None:
+            continue  # an earlier entry (another kind's name for it) loaded it
+        try:
+            loaded[i] = (launch, flyc.load_module(r["path"]))
+        except Exception as e:  # noqa: BLE001 - the launch compiles in place instead
+            failed.add(i)
+            logger.warning(
+                "mono prebuild: %s does not load (%s: %s); compiling it here",
+                r["path"],
+                type(e).__name__,
+                e,
+            )
+    failed = agree_failed(group, failed)
+    attached = 0
+    for i, (launch, cf) in loaded.items():
+        if i not in failed:
+            launch._cf = cf
             attached += 1
-        else:
-            failed += 1
-    return dict(
-        attached=attached,
-        failed=failed,
-        warmed=warmed,
-        waited_s=waited,
-        builds=len(set(names)),
-    )
+    return dict(attached=attached, failed=len(failed), warmed=warmed)
+
+
+def build_and_attach(pool: Pool, entries, group=None) -> dict:
+    """Submit ``entries`` (``(builder, kwargs)``), wait for them and hand each launcher
+    its object (``load_agreed``). Returns counts and the time waited; a failed build
+    stays on the JIT path (its launcher compiles at its first call, as without
+    prebuilding)."""
+    t0 = time.time()
+    names = [pool.submit(builder, kw) for builder, kw in entries]
+    pool.prioritize(names)
+    res = pool.wait(names, timeout=wait_timeout())
+    waited = time.time() - t0
+    st = load_agreed(group, [(b, kw, n) for (b, kw), n in zip(entries, names)], res)
+    return dict(**st, waited_s=waited, builds=len(set(names)))
 
 
 def attach(launch, path: str) -> None:

@@ -170,3 +170,53 @@ def test_shutdown_with_busy_workers_takes_one_grace_period(builders):
     pool.shutdown()
     assert time.time() - t < 10  # one 5 s grace period, not 5 s a worker
     assert all(w.proc.poll() is not None for w in pool.workers)
+
+
+def test_a_worker_that_dies_before_it_is_ready_fails_fast(monkeypatch):
+    # the worker command exits at once: its reader thread must find the pool's
+    # worker list, and later jobs fail at once instead of waiting for the timeout
+    monkeypatch.setattr(pb.sys, "executable", "/bin/false")
+    pool = pb.Pool(2)
+    try:
+        end = time.time() + 30
+        while pool.workers and time.time() < end:
+            time.sleep(0.1)
+        assert pool.workers == []
+        name = pool.submit(OK, _ok_kwargs())
+        assert pool.wait([name], timeout=5)[name]["error"] == "no worker left"
+    finally:
+        pool.shutdown()
+
+
+def test_a_pool_that_cannot_start_leaves_the_builds_in_place(tmp_path, monkeypatch):
+    blocked = tmp_path / "file"
+    blocked.write_text("not a directory")
+    monkeypatch.setenv(pb.DIR_ENV, str(blocked))
+    monkeypatch.setattr(pb, "_SHARED", None)
+    assert pb.shared_pool(1) is None
+
+
+def test_a_constexpr_launcher_is_refused():
+    from types import SimpleNamespace
+
+    from flydsl.expr.typing import Constexpr, Int32, Int64
+
+    def ok(a: Int64, b: Int32, stream=None): ...
+
+    def bad(a: Int64, tile: Constexpr[int], stream=None): ...
+
+    assert pb.runtime_params(SimpleNamespace(func=ok)) == ["a", "b"]
+    with pytest.raises(TypeError, match="tile"):
+        pb.runtime_params(SimpleNamespace(func=bad))
+
+
+def test_an_object_that_fails_to_load_compiles_in_place(tmp_path):
+    bad = tmp_path / "bad.o"
+    bad.write_bytes(b"not an object")
+    entries = [(OK, _ok_kwargs(5), "n0")]
+    res = {"n0": {"name": "n0", "path": str(bad)}}
+    if not pb.aot_supported():
+        pytest.skip("this FlyDSL has no flyc.load_module")
+    st = pb.load_agreed(None, entries, res)
+    assert st == dict(attached=0, failed=1, warmed=0)
+    assert getattr(pb._resolve(*entries[0][:2]), "_cf", None) is None

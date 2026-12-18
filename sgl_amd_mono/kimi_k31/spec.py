@@ -103,6 +103,12 @@ def _model_disable_reasons(model, hf_config, copies: dict) -> list[str]:
                 own.append(f"layer {i}: {e}")
             if own and i > covered[0]:
                 break
+    if reasons or own:
+        # refused: the workers started at the load (kimi_k31.prebuild) have nothing
+        # to build for
+        from sgl_amd_mono.common import prebuild as pb
+
+        pb.close_shared_pool()
     return reasons + own
 
 

@@ -1692,7 +1692,12 @@ class Wide:
             warm={b: (warm_kda, warm_ids) for b in buckets},
             halves=lambda b: (self.half[b], self.half_dsa.get(b, 0)),
         )
-        return k31pb.ExactBuilds(self, jobs)
+        pool = pb.shared_pool(TP, tag=f"r{self.rank}")
+        # every rank prebuilds, or none does: the attach steps are collectives
+        if not pb.agree_all(self.group, pool is not None):
+            pb.close_shared_pool()
+            return None
+        return k31pb.ExactBuilds(self, jobs, pool)
 
     # ------------------------------------------------------------ KDA state
     def _kda_step(self, fb, R, L, bufs):
