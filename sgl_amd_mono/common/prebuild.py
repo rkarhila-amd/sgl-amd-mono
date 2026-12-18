@@ -34,7 +34,10 @@ Environment:
   the system temp dir, removed when the pool closes; a persistent directory makes later
   starts load them). Objects live under a digest of everything that decides the code:
   the package's sources, the target (arch, resident grid, XNACK codegen) and the FlyDSL
-  build.
+  build. The FlyDSL build is identified by its installed files' paths, sizes and
+  modification times, so reinstalling even the same FlyDSL version (a rebuilt image)
+  starts a new, cold directory: safe, but a kept directory does not carry over to a
+  rebuilt image.
 - ``SGLANG_AMD_MONO_PREBUILD_TIMEOUT``: seconds the serving process waits for a step's
   objects (default 1800); what is not built by then compiles in the serving process.
 
@@ -597,12 +600,19 @@ class Pool:
     def shutdown(self) -> None:
         """Stop the workers (a job still running is abandoned) and remove a temporary
         object directory. A loaded object is linked in memory and needs no file."""
+        # every worker sees its job pipe close at once; an idle one exits, a busy one is
+        # given one shared grace period (not one per worker) and then killed
         self.close()
+        deadline = time.time() + 5
         for w in list(self.workers):
             try:
-                w.proc.wait(timeout=5)
+                w.proc.wait(timeout=max(0.0, deadline - time.time()))
             except subprocess.TimeoutExpired:
+                pass
+        for w in list(self.workers):
+            if w.proc.poll() is None:
                 w.proc.kill()
+                w.proc.wait()
         if self.temporary:
             shutil.rmtree(self.dir, ignore_errors=True)
 

@@ -159,3 +159,14 @@ def test_the_workers_follow_this_nodes_ranks(monkeypatch):
     monkeypatch.setenv("LOCAL_WORLD_SIZE", "8")
     assert pb.local_ranks(4) == 4
     assert sys.modules["sgl_amd_mono.common.prebuild"] is pb
+
+
+def test_shutdown_with_busy_workers_takes_one_grace_period(builders):
+    pool = pb.Pool(3)
+    names = [pool.submit(f"{builders}:hang", {"i": i}) for i in range(3)]
+    for n in names:
+        _wait_started(pool, n)
+    t = time.time()
+    pool.shutdown()
+    assert time.time() - t < 10  # one 5 s grace period, not 5 s a worker
+    assert all(w.proc.poll() is not None for w in pool.workers)
