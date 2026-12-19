@@ -47,6 +47,9 @@ __all__ = [
 ]
 
 HC = 4
+# the launch builders by name, for the prebuild workers (``launch_jobs``)
+_LAYER = "sgl_amd_mono.deepseek_v41.gfx950.layer:"
+_K2I = "sgl_amd_mono.deepseek_v41.gfx950.indexer.k2i:build_k2i"
 # below this many rows an ug task takes one FP4 group (``route_at``)
 FINE_UG_ROWS = 7
 RECORD = DATA + 8  # a token's KV record: 576 B of data, then 8 B of scales
@@ -426,22 +429,69 @@ class DSV41MonoRunner:
         if key not in self._kernels:
             no_capture(f"K1 width {tokens}")
             self._kernels[key] = build_mono_k1(
-                MonoBuild(
-                    tokens,
-                    self.tp,
-                    kt=not index,
-                    fold=fold,
-                    index=index,
-                    shuffled=self.shuffled,
-                    fault_site=self.fault_site,
-                    fault_after=self.fault_after,
-                    timeline=self.timeline_on,
-                    tok_par=tok_par,
-                    iq=iq,
-                    **self.route_at(tokens),
-                )
+                self._k1_build(tokens, fold, index, iq, tok_par)
             )
         return self._kernels[key]
+
+    def _k1_build(self, tokens, fold, index, iq, tok_par) -> MonoBuild:
+        return MonoBuild(
+            tokens,
+            self.tp,
+            kt=not index,
+            fold=fold,
+            index=index,
+            shuffled=self.shuffled,
+            fault_site=self.fault_site,
+            fault_after=self.fault_after,
+            timeline=self.timeline_on,
+            tok_par=tok_par,
+            iq=iq,
+            **self.route_at(tokens),
+        )
+
+    def launch_jobs(
+        self,
+        tokens: int,
+        k1=(),
+        k2=(),
+        ffn: bool = False,
+        k2i: bool = False,
+        tok_par: bool = False,
+    ) -> list:
+        """``precompile``'s launches as ``(builder, kwargs, launcher)``: the builder by
+        name and its arguments, for a prebuild worker (``common/prebuild.py``), and
+        this runner's launcher, which gets the object."""
+        out = []
+        for v in sorted(k1):
+            # (fold, index[, iq]), as precompile takes them
+            fold, index, iq = (*v, False)[:3]
+            iq = iq and self.iq_fused(tokens, tok_par)
+            out.append(
+                (
+                    _LAYER + "build_mono_k1",
+                    {"key": self._k1_build(tokens, fold, index, iq, tok_par)},
+                    self.k1_kernel(tokens, fold, index, iq, tok_par),
+                )
+            )
+        for compressed, index in sorted(k2):
+            out.append(
+                (
+                    _LAYER + "build_mono_k2",
+                    {"key": self._k2_build(tokens, compressed, index, tok_par)},
+                    self.k2_kernel(tokens, compressed, index, tok_par),
+                )
+            )
+        if ffn:
+            out.append(
+                (
+                    _LAYER + "build_mono_ffn",
+                    {"key": self._ffn_build(tokens)},
+                    self.ffn_kernel(tokens),
+                )
+            )
+        if k2i:
+            out.append((_K2I, {"tokens": tokens}, self.k2i.kernel(tokens)))
+        return out
 
     def precompile(
         self,
@@ -464,23 +514,26 @@ class DSV41MonoRunner:
         if k2i:
             kernels.append(self.k2i.kernel(tokens))
         for launch in kernels:
-            compile_only(launch)
+            # a prebuilt launch has its object (common/prebuild.py): nothing to compile
+            if getattr(launch, "_cf", None) is None:
+                compile_only(launch)
 
     def ffn_kernel(self, tokens: int):
         key = (tokens, "ffn")
         if key not in self._kernels:
             no_capture(f"FFN launch width {tokens}")
-            self._kernels[key] = build_mono_ffn(
-                MonoBuild(
-                    tokens,
-                    self.tp,
-                    fault_site=self.fault_site,
-                    fault_after=self.fault_after,
-                    timeline=self.timeline_on,
-                    **self.route_at(tokens),
-                )
-            )
+            self._kernels[key] = build_mono_ffn(self._ffn_build(tokens))
         return self._kernels[key]
+
+    def _ffn_build(self, tokens) -> MonoBuild:
+        return MonoBuild(
+            tokens,
+            self.tp,
+            fault_site=self.fault_site,
+            fault_after=self.fault_after,
+            timeline=self.timeline_on,
+            **self.route_at(tokens),
+        )
 
     def k2_kernel(
         self, tokens: int, compressed: bool = True, index: bool = False, tok_par=False
@@ -489,21 +542,24 @@ class DSV41MonoRunner:
         if key not in self._kernels:
             no_capture(f"K2 width {tokens}")
             self._kernels[key] = build_mono_k2(
-                MonoBuild(
-                    tokens,
-                    self.tp,
-                    kt=True,
-                    index=index,
-                    compressed=compressed,
-                    shuffled=self.shuffled,
-                    fault_site=self.fault_site,
-                    fault_after=self.fault_after,
-                    timeline=self.timeline_on,
-                    tok_par=tok_par,
-                    **self.route_at(tokens),
-                )
+                self._k2_build(tokens, compressed, index, tok_par)
             )
         return self._kernels[key]
+
+    def _k2_build(self, tokens, compressed, index, tok_par) -> MonoBuild:
+        return MonoBuild(
+            tokens,
+            self.tp,
+            kt=True,
+            index=index,
+            compressed=compressed,
+            shuffled=self.shuffled,
+            fault_site=self.fault_site,
+            fault_after=self.fault_after,
+            timeline=self.timeline_on,
+            tok_par=tok_par,
+            **self.route_at(tokens),
+        )
 
     @staticmethod
     def _outs(M: int, residual: torch.Tensor) -> tuple:

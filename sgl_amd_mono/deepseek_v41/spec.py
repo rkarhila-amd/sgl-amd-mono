@@ -1208,6 +1208,37 @@ def _longest_context(hf_config) -> int:
     return int(hf_config.context_len) + 2 * MAX_ROWS
 
 
+def prebuild_widths(runner, p, widths, variants, *, tag: str, what: str) -> None:
+    """Compile every launch ``runner.precompile`` would (``variants(m)``: its keyword
+    arguments at width m) in worker processes (``common/prebuild.py``) and hand
+    each of the runner's launchers its object, so that ``precompile`` only allocates
+    the widths' scratch. A collective; on by default, ``SGLANG_AMD_MONO_PREBUILD=0``
+    keeps the serial build. A launch without an object compiles in ``precompile``."""
+    from sgl_amd_mono.common import prebuild as pb
+
+    if not pb.enabled(True):
+        return
+    jobs, seen = [], set()
+    for m in widths:
+        for builder, kw, launch in runner.launch_jobs(m, **variants(m)):
+            name = pb.job_name(builder, kw)
+            if name not in seen:
+                seen.add(name)
+                jobs.append((builder, kw, launch))
+    try:
+        pb.prebuild_launches(
+            [(b, kw) for b, kw, _ in jobs],
+            tp_size=p.tp_size,
+            group=p.tp_group.cpu_group,
+            tag=tag,
+            launches=[launch for *_, launch in jobs],
+            what=what,
+        )
+    finally:
+        # the workers exit and a temporary object directory goes, whatever happened
+        pb.close_shared_pool()
+
+
 def _build(model, hf_config, ctx) -> _Built:
     from sglang.srt.runtime_context import get_parallel
 
@@ -1246,8 +1277,16 @@ def _build(model, hf_config, ctx) -> _Built:
         for fold in (True, False)
     }
     k2 = {(L.ratio > 0, L.index) for L in layers.values()}
-    # ranks share FlyDSL's disk cache (a lock per kernel), so each starts at its own slice
     widths = list(ctx.widths)
+    prebuild_widths(
+        runner,
+        p,
+        widths,
+        lambda m: dict(k1=k1, k2=k2, k2i=k2i, tok_par=runner.tok_par(m)),
+        tag="dsv41",
+        what="dsv41 monokernel",
+    )
+    # ranks share FlyDSL's disk cache (a lock per kernel), so each starts at its own slice
     start = len(widths) * p.tp_rank // p.tp_size
     for m in widths[start:] + widths[:start]:
         runner.precompile(m, k1=k1, k2=k2, k2i=k2i, tok_par=runner.tok_par(m))

@@ -262,6 +262,14 @@ def _build(model, hf_config, ctx) -> _Draft:
     )
     runner.set_deadline(ctx.deadline_s)
     widths = list(ctx.widths)
+    target.prebuild_widths(
+        runner,
+        p,
+        widths,
+        lambda m: dict(k1={(False, False), (True, False)}, k2={(False, False)}),
+        tag="dsv41d",
+        what="dsv41 DSpark draft monokernel",
+    )
     start = len(widths) * p.tp_rank // p.tp_size
     for m in widths[start:] + widths[:start]:
         # K1 with and without an owed post; K2 on the window: no index source, no top-k
