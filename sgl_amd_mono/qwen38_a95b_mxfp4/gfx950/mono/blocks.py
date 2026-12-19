@@ -34,6 +34,7 @@ from flydsl.expr.typing import Int32, Int64
 
 from sgl_amd_mono.common import guard
 from sgl_amd_mono.common.plan import kernel_sources, key_tuple
+from sgl_amd_mono.common.prebuild import call as launch_call
 from sgl_amd_mono.common.sync import Mailbox, preg, sreg
 from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950 import layer as k2
 from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950._k3 import KernelAbi, shift
@@ -650,4 +651,6 @@ def layer_block(
         "epoch": epoch.data_ptr(),
         "layer": layer,
     }
-    build_layer(key)(*LAYER_ABI.pack(vals), stream=torch.cuda.current_stream())
+    launch_call(
+        build_layer(key), *LAYER_ABI.pack(vals), stream=torch.cuda.current_stream()
+    )

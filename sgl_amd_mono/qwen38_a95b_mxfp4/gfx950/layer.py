@@ -93,6 +93,7 @@ from sgl_amd_mono.common.plan import (
     key_tuple,
     pair_layout,
 )
+from sgl_amd_mono.common.prebuild import call as launch_call
 from sgl_amd_mono.common.sync import Mailbox, preg, sreg
 from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950 import _k3 as gemv
 from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950 import layout as L
@@ -1675,8 +1676,9 @@ def layer_post(
     def ptr(t):
         return 0 if t is None else t.data_ptr()
 
-    f = build(key)
-    f(
+    # the loaded object when the build was prebuilt (common/prebuild.py)
+    launch_call(
+        build(key),
         *ABI.pack(
             {
                 "core": core.data_ptr(),

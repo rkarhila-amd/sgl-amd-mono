@@ -73,6 +73,7 @@ from sgl_amd_mono.common.plan import (
     key_tuple,
     pair_layout,
 )
+from sgl_amd_mono.common.prebuild import call as launch_call
 from sgl_amd_mono.common.sync import Mailbox, sreg
 from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950 import _k3 as gemv
 from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950 import layout as L
@@ -901,8 +902,9 @@ def gdn_pre(
         all(t.dtype == bf for t in (hidden, res_out, ln_w, w_ba, core)),
         "activations and dense weights must be bf16",
     )
-    f = build(key)
-    f(
+    # the loaded object when the build was prebuilt (common/prebuild.py)
+    launch_call(
+        build(key),
         *ABI.pack(
             {
                 "hidden": hidden.data_ptr(),

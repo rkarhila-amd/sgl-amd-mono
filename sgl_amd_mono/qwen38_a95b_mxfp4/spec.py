@@ -59,12 +59,18 @@ except ModuleNotFoundError:  # SGLang before sgl-project/sglang#45389
         Requirements,
     )
 
+from sgl_amd_mono.common import prebuild as pb
 from sgl_amd_mono.common.precompile import compile_only
 from sgl_amd_mono.qwen38_a95b_mxfp4 import HF_CONFIG
 from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950 import layout as L
 from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.mono import layout as ML
 
 logger = logging.getLogger(__name__)
+
+# the builders of the three launch kinds, by name for the prebuild workers
+_GDN_BUILD = "sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.gdn:build"
+_K2_BUILD = "sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.layer:build"
+_LAYER_BUILD = "sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.mono.blocks:build_layer"
 
 # the rows a launch takes (decode requests, or verify tokens): 1 to MAX_TOKENS
 # (K1, K2), or SPLIT_MAX (layer_block)
@@ -631,7 +637,9 @@ def _scratch(keys: dict, size, device) -> dict:
     return {w: torch.zeros(n, dtype=torch.uint8, device=device) for w, n in out.items()}
 
 
-def _build(model, hf_config, ctx) -> _Built:
+def _build(model, hf_config, ctx, *, prebuild: bool = True) -> _Built:
+    """Compile every launch of the served widths. ``prebuild``: compile them in worker processes
+    (``common.prebuild``); ``SGLANG_AMD_MONO_PREBUILD`` overrides it either way."""
     from sglang.srt.configs.mamba_utils import mamba2_state_dtype
     from sglang.srt.runtime_context import get_parallel, get_spec
 
@@ -732,12 +740,33 @@ def _build(model, hf_config, ctx) -> _Built:
     )
     # Every rank builds every key. FlyDSL's disk cache hands a rank the kernels
     # another rank built (a lock per kernel), so each rank starts at its own share.
+    jobs = [(_GDN_BUILD, k) for k in k1_keys.values()]
+    jobs += [(_K2_BUILD, k) for k in k2_keys.values()]
+    jobs += [(_LAYER_BUILD, k) for k in wide_keys.values()]
     launches = [gdn.build(k) for k in k1_keys.values()]
     launches += [k2.build(k) for k in k2_keys.values()]
     launches += [blocks.build_layer(k) for k in wide_keys.values()]
-    start = len(launches) * rank // tp
     t0 = time.monotonic()
-    for launch in launches[start:] + launches[:start]:
+    try:
+        if pb.enabled(prebuild):
+            # compiled in worker processes, the node's ranks sharing the objects; each
+            # launcher gets its object (common/prebuild.py)
+            pb.prebuild_launches(
+                [(builder, {"key": k}) for builder, k in jobs],
+                tp_size=tp,
+                group=group,
+                tag="q38",
+                launches=launches,
+                what="qwen38 monokernel",
+            )
+    finally:
+        # the workers exit and a temporary object directory goes, whatever happened
+        pb.close_shared_pool()
+    # what did not come from a worker (prebuilding off, a failed build, FlyDSL 0.5.0's
+    # disk-cache warm-up) compiles here as before; its first call may be in a capture
+    rest = [x for x in launches if getattr(x, "_cf", None) is None]
+    start = len(rest) * rank // tp
+    for launch in rest[start:] + rest[:start]:
         compile_only(launch)
     torch.cuda.synchronize()
     logger.info(
