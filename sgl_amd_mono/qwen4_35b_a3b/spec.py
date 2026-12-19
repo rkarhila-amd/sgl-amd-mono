@@ -414,19 +414,26 @@ def _build(model, hf_config, ctx) -> _Built:
         fault=guard.fault_injection(0),
     )
     runner.set_deadline(ctx.deadline_s)
+    # the batch sizes the decode graphs serve, which the prebuild workers compile
+    runner.batch_sizes = sorted(
+        {w // TOKENS for w in ctx.widths if 1 <= w // TOKENS <= ROUTED_R}
+    )
     built = _Built(model, runner)
     if built.check:
         from sgl_amd_mono.qwen4_35b_a3b import check
 
         check.weights(model, kinds, layers)
     # The launches compile the cache strides in, and SGLang sizes the caches after
-    # the build: each batch size's launches compile at its first forward (the
-    # decode graph runner's eager warmup), then come from FlyDSL's disk cache.
+    # the build: the first batch size's first forward (the decode graph runner's
+    # eager warmup) hands every batch size's launches to the prebuild workers
+    # (runner.prebuild), and each batch size's first forward loads its objects.
+    # With prebuilding off, each batch size compiles at its first forward, then
+    # comes from FlyDSL's disk cache.
     logger.info(
-        "Qwen4-35B-A3B monokernel: %d launches a verify step; each batch size of %s "
-        "compiles at its first forward (minutes on a cold FlyDSL cache)",
+        "Qwen4-35B-A3B monokernel: %d launches a verify step; batch sizes %s, "
+        "compiled at the first one's forward",
         len(runner.plans),
-        sorted(w // TOKENS for w in ctx.widths if w // TOKENS <= ROUTED_R),
+        runner.batch_sizes,
     )
     return built
 

@@ -31,6 +31,7 @@ from typing import Optional
 import torch
 
 from sgl_amd_mono.common import guard
+from sgl_amd_mono.common.prebuild import call as launch_call
 
 from . import layout as LY
 from . import packing
@@ -130,6 +131,8 @@ def launch_plans(kinds: list[str]) -> list[tuple[str, list[int]]]:
 
 
 PLE_LAUNCH = 1  # the launch whose first layer (1) carries the PLE
+# the launch builder by name, for the prebuild workers
+_BUILDER = "sgl_amd_mono.qwen4_35b_a3b.gfx950.kernel:build_qwen4_35b_a3b_kernel"
 
 
 class _Base:
@@ -147,6 +150,10 @@ class _Base:
         # every RoPE table a table points at: SGLang replaces its cached bf16 cast
         # when the table grows, and a graph still reads the old one
         self._held: dict = {}
+        # the launches the prebuild workers compile (common/prebuild.py): build key
+        # -> job name, and the keys whose launcher has taken its object
+        self._prebuilt: dict = {}
+        self._attached: set = set()
 
     def set_deadline(self, seconds: float) -> None:
         """Every wait's deadline (below the server's watchdog timeout)."""
@@ -164,7 +171,50 @@ class _Base:
             from .kernel import build_qwen4_35b_a3b_kernel
 
             launch = self._kernels[key] = build_qwen4_35b_a3b_kernel(key)
+            self._attach(key, launch)
         return launch
+
+    def prebuild(self, first: list, rest: list) -> None:
+        """Hand the build keys to the prebuild workers (``common/prebuild.py``),
+        ``first`` (the batch size being prepared) ahead of ``rest`` (the batch sizes
+        to come), once; ``kernel`` then gives each launcher its object instead of
+        compiling it. On by default; ``SGLANG_AMD_MONO_PREBUILD=0`` keeps compiling
+        each batch size at its first forward."""
+        from sgl_amd_mono.common import prebuild as pb
+
+        if self._prebuilt or not pb.enabled(True):
+            return
+        pool = pb.shared_pool(1, tag="q4")
+        if pool is None:
+            return
+        for key in first + rest:
+            if key not in self._kernels and key not in self._prebuilt:
+                self._prebuilt[key] = pool.submit(_BUILDER, {"key": key})
+        pool.prioritize([self._prebuilt[k] for k in first if k in self._prebuilt])
+        pb._say(
+            f"qwen4_35b_a3b: {len(self._prebuilt)} launches to {pool.n_workers} workers"
+        )
+
+    def _attach(self, key, launch) -> None:
+        """Give a new launcher its prebuilt object (waiting for its build), or leave it
+        to compile at its first call: no prebuild, a failed build, a timeout, an
+        object that does not load, or FlyDSL 0.5.0 (whose disk cache the worker
+        filled)."""
+        from sgl_amd_mono.common import prebuild as pb
+
+        name = self._prebuilt.get(key)
+        pool = pb._SHARED
+        if name is None or pool is None:
+            return
+        res = pool.wait([name], timeout=pb.wait_timeout())
+        st = pb.load_agreed(None, [(_BUILDER, {"key": key}, name)], res, [launch])
+        if st["attached"] or st["warmed"]:
+            self._attached.add(key)
+        if all(pool.result(n) is not None for n in self._prebuilt.values()):
+            pool.close()  # every build is done: the workers exit, the objects stay
+        if len(self._attached) == len(self._prebuilt):
+            pb._say(f"qwen4_35b_a3b: {len(self._attached)} prebuilt launches loaded")
+            pb.close_shared_pool()
 
     def _cached(self, key):
         """The tables built for ``key``, kept for good once a graph captures them."""
@@ -288,6 +338,8 @@ class VerifyRunner(_Base):
         self.embed_w = embed_w
         self.cos_sin = cos_sin  # () -> SGLang's bf16 RoPE table (a cached cast)
         self.L, self.max_reqs = int(ntok), int(max_reqs)
+        # the batch sizes SGLang serves (its decode graphs'): the spec narrows them
+        self.batch_sizes = list(range(1, self.max_reqs + 1))
         self.plans = launch_plans(kinds)
         S = self.max_reqs * self.L
         # one scratch for every R: a launch only accepts pairs tagged with its own
@@ -354,6 +406,12 @@ class VerifyRunner(_Base):
         if reasons:
             raise ValueError("Qwen4-35B-A3B monokernel: " + "; ".join(reasons))
         tables, meta = self._tables_for(fb, pos, rtp, kvp, cos, R)
+        # the cache strides are known from the first batch size on: every served
+        # batch size's launches go to the prebuild workers now, this one first
+        self.prebuild(
+            self.keys(R, meta),
+            [k for r in self.batch_sizes if r != R for k in self.keys(r, meta)],
+        )
         return self._keep(key, (tables, self.keys(R, meta)))
 
     def cache_reasons(self, rtp, kvp, R: int) -> list[str]:
@@ -554,7 +612,9 @@ class VerifyRunner(_Base):
         h = self.h_bufs[1]  # unused by the prelude launch, which embeds the tokens
         for i, key in enumerate(keys):
             out = self.h_bufs[i % 2]
-            self.kernel(key)(
+            # the loaded object when the launch was prebuilt (common/prebuild.py)
+            launch_call(
+                self.kernel(key),
                 h.data_ptr(),
                 out.data_ptr(),
                 tables[i].data_ptr(),
@@ -680,7 +740,8 @@ class DraftRunner(_Base):
         table, build = self.prepare_step(fb, hidden_states)
         hc = self.hc_bufs[1 if _overlaps(self.hc_bufs[0], hidden_states) else 0]
         self.ids_buf[:S].copy_(fb.input_ids.view(-1))
-        self.kernel(build)(
+        launch_call(
+            self.kernel(build),
             0,
             hc.data_ptr(),
             table.data_ptr(),
