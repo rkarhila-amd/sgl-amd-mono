@@ -220,3 +220,60 @@ def test_an_object_that_fails_to_load_compiles_in_place(tmp_path):
     st = pb.load_agreed(None, entries, res)
     assert st == dict(attached=0, failed=1, warmed=0)
     assert getattr(pb._resolve(*entries[0][:2]), "_cf", None) is None
+
+
+def test_call_runs_the_loaded_object_else_the_launcher():
+    seen = []
+
+    class Launch:
+        def __call__(self, *args, stream=None):
+            seen.append(("jit", args, stream))
+
+    launch = Launch()
+    pb.call(launch, 1, 2, stream="s")
+    launch._cf = lambda *args: seen.append(("object", args))
+    pb.call(launch, 1, 2, stream="s")
+    assert seen == [("jit", (1, 2), "s"), ("object", (1, 2, "s"))]
+
+
+def test_a_prebuild_hands_the_callers_launchers_their_objects(monkeypatch):
+    # one process, no process group: the given launcher gets the object, not the
+    # builder's (the caller keeps its own launchers, e.g. DeepSeek-V4.1's runner)
+    if not pb.aot_supported():
+        pytest.skip("this FlyDSL has no flyc.load_module")
+    from types import SimpleNamespace
+
+    import flydsl.compiler as flyc
+
+    # loading needs a GPU; the object's path is what this test follows
+    monkeypatch.setattr(flyc, "load_module", lambda path: ("loaded", path))
+    monkeypatch.setattr(pb, "_SHARED", None)
+    mine = SimpleNamespace(_cf=None)
+    try:
+        st = pb.prebuild_launches(
+            [(OK, _ok_kwargs(3))], tp_size=1, group=None, tag="t", launches=[mine]
+        )
+    finally:
+        pb.close_shared_pool()
+    assert st["attached"] == 1 and st["failed"] == 0, st
+    assert mine._cf[0] == "loaded" and mine._cf[1].endswith(".o")
+
+
+def test_the_submission_starts_at_the_given_entry(monkeypatch):
+    order = []
+
+    class FakePool:
+        def submit(self, builder, kw):
+            order.append(kw["i"])
+            return pb.job_name(builder, kw)
+
+        def prioritize(self, names):
+            pass
+
+        def wait(self, names, timeout=None):
+            return {n: {"name": n, "warmed": True} for n in names}
+
+    entries = [("m:f", {"i": i}) for i in range(5)]
+    st = pb.build_and_attach(FakePool(), entries, None, start=3)
+    assert order == [3, 4, 0, 1, 2]
+    assert st["warmed"] == 5 and st["builds"] == 5

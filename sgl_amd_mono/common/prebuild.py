@@ -470,9 +470,19 @@ class _Worker:
 class Pool:
     """Workers building jobs in submission order; results by job name."""
 
-    def __init__(self, workers: int, out_dir: str | None = None, tag: str = ""):
+    def __init__(
+        self,
+        workers: int,
+        out_dir: str | None = None,
+        tag: str = "",
+        *,
+        owner: bool = False,
+    ):
+        """``out_dir``: the object directory (default: ``DIR_ENV``'s, or a new temporary
+        one this pool removes); ``owner``: this pool removes the given ``out_dir`` at
+        shutdown (a temporary directory the ranks share, ``shared_pool``)."""
         base = os.environ.get(DIR_ENV)
-        self.temporary = False
+        self.temporary = owner
         if out_dir is None:
             if base:
                 out_dir = os.path.join(base, _sources_digest())
@@ -687,23 +697,70 @@ class Pool:
 _SHARED: Pool | None = None
 
 
-def shared_pool(tp_size: int, tag: str = ""):
+def shared_pool(tp_size: int, tag: str = "", group=None):
     """This process's pool, started on the first call with the workers of this rank's
     share of the node (``local_ranks``); None when it cannot start (an unwritable
     directory, a process limit), and the builds then compile in place. The caller
-    decides whether to prebuild."""
+    decides whether to prebuild.
+
+    ``group``: the TP group, when the ranks build the same launches. Then the call is a
+    collective, and the ranks of one node share one temporary object directory (made
+    by the group's first rank, which removes it): a launch one rank's worker built is
+    found by every other rank's worker (``_build_one`` locks a name), so the node
+    builds each launch once instead of once a rank."""
     global _SHARED
     if _SHARED is None:
+        out_dir, owner = None, False
+        if group is not None and not os.environ.get(DIR_ENV):
+            out_dir, owner = _shared_tmp(group, tag)
         try:
-            _SHARED = Pool(_default_workers(local_ranks(tp_size)), tag=tag)
+            _SHARED = Pool(
+                _default_workers(local_ranks(tp_size)),
+                out_dir=out_dir,
+                tag=tag,
+                owner=owner,
+            )
         except Exception as e:  # noqa: BLE001 - prebuilding is an optimization
             logger.warning(
                 "mono prebuild: the worker pool did not start (%s: %s); compiling in place",
                 type(e).__name__,
                 e,
             )
+            if owner and out_dir:
+                shutil.rmtree(out_dir, ignore_errors=True)
             return None
     return _SHARED
+
+
+def group_rank(group) -> int:
+    """This process's index in ``group`` (0 without a process group)."""
+    import torch.distributed as dist
+
+    if group is None or not (dist.is_available() and dist.is_initialized()):
+        return 0
+    return dist.get_rank(group)
+
+
+def _shared_tmp(group, tag: str):
+    """(directory, whether this rank owns it): the group's first rank makes a
+    temporary directory and every rank on its node uses it; ranks on another node
+    (or every rank, when the first one could not make it) get their own."""
+    import socket
+
+    me = group_rank(group)
+    path = None
+    if me == 0:
+        try:
+            path = tempfile.mkdtemp(prefix=f"mono_prebuild_{tag}_")
+        except OSError:
+            path = None
+    every = _gather(group, (socket.gethostname(), path))
+    host0, path0 = every[0]
+    if me == 0:
+        return path, path is not None
+    if path0 is not None and host0 == socket.gethostname():
+        return path0, False
+    return None, False
 
 
 def has_shared_pool() -> bool:
@@ -750,11 +807,13 @@ def _resolve(builder: str, kw: dict):
     return launch[0] if isinstance(launch, tuple) else launch
 
 
-def load_agreed(group, entries, res) -> dict:
+def load_agreed(group, entries, res, launches=None) -> dict:
     """Load the objects of ``entries`` (``(builder, kwargs, name)``, in the same order
     on every rank) and hand them to their launchers, except those that failed on any
     rank: those compile in place everywhere (AGENTS.md, ranks decide alike). Returns
-    counts."""
+    counts. ``launches``: the launcher of each entry, where the caller keeps its own
+    (default: the builder's, which must return the same launcher for the same
+    arguments)."""
     import flydsl.compiler as flyc
 
     loaded, failed, warmed = {}, set(), 0
@@ -774,7 +833,7 @@ def load_agreed(group, entries, res) -> dict:
             if r.get("trace"):
                 logger.warning("%s", r["trace"])
             continue
-        launch = _resolve(builder, kw)
+        launch = _resolve(builder, kw) if launches is None else launches[i]
         if getattr(launch, "_cf", None) is not None:
             continue  # an earlier entry (another kind's name for it) loaded it
         try:
@@ -796,18 +855,71 @@ def load_agreed(group, entries, res) -> dict:
     return dict(attached=attached, failed=len(failed), warmed=warmed)
 
 
-def build_and_attach(pool: Pool, entries, group=None) -> dict:
+def build_and_attach(
+    pool: Pool, entries, group=None, *, launches=None, start: int = 0
+) -> dict:
     """Submit ``entries`` (``(builder, kwargs)``), wait for them and hand each launcher
-    its object (``load_agreed``). Returns counts and the time waited; a failed build
-    stays on the JIT path (its launcher compiles at its first call, as without
-    prebuilding)."""
+    its object (``load_agreed``; ``launches`` as there). Returns counts and the time
+    waited; a failed build stays on the JIT path (its launcher compiles at its first
+    call, as without prebuilding). ``start``: the entry submitted first (the rest
+    follow in a ring), so ranks sharing a directory start on different builds."""
     t0 = time.time()
-    names = [pool.submit(builder, kw) for builder, kw in entries]
-    pool.prioritize(names)
+    names = [job_name(builder, kw) for builder, kw in entries]
+    n = len(entries)
+    order = [(start + j) % n for j in range(n)] if n else []
+    for j in order:
+        pool.submit(*entries[j])
+    pool.prioritize([names[j] for j in order])
     res = pool.wait(names, timeout=wait_timeout())
     waited = time.time() - t0
-    st = load_agreed(group, [(b, kw, n) for (b, kw), n in zip(entries, names)], res)
+    st = load_agreed(
+        group,
+        [(b, kw, nm) for (b, kw), nm in zip(entries, names)],
+        res,
+        launches=launches,
+    )
     return dict(**st, waited_s=waited, builds=len(set(names)))
+
+
+def prebuild_launches(
+    entries, *, tp_size: int, group, tag: str, launches=None, what: str = "launches"
+) -> dict | None:
+    """A spec's build step: compile ``entries`` (``(builder, kwargs)``, the same on
+    every rank and in the same order) in the shared pool's workers and hand each
+    launcher its object. A collective. The ranks of a node share the objects
+    (``shared_pool``) and each starts at its own share of the entries. Returns the
+    counts, or None when the pool did not start on every rank (every launch then
+    compiles in place, as without prebuilding)."""
+    t0 = time.time()
+    pool = shared_pool(tp_size, tag=tag, group=group)
+    # every rank prebuilds, or none does: the attach step is a collective
+    if not agree_all(group, pool is not None):
+        close_shared_pool()
+        return None
+    me = group_rank(group)
+    st = build_and_attach(
+        pool,
+        entries,
+        group,
+        launches=launches,
+        start=len(entries) * me // max(1, tp_size),
+    )
+    _say(
+        f"{what}: {st['builds']} builds, {st['attached']} loaded, {st['warmed']} in "
+        f"FlyDSL's cache, {st['failed']} compiled here; {pool.n_workers} workers, "
+        f"{time.time() - t0:.0f} s (waited {st['waited_s']:.0f} s)"
+    )
+    return st
+
+
+def call(launch, *args, stream):
+    """Run a launcher that the caller would call as ``launch(*args, stream=stream)``:
+    its loaded object when it has one (no trace), else the launcher itself (FlyDSL
+    traces it at each call and compiles or finds it in its cache, as before)."""
+    cf = getattr(launch, "_cf", None)
+    if cf is not None:
+        return cf(*args, stream)
+    return launch(*args, stream=stream)
 
 
 def attach(launch, path: str) -> None:
