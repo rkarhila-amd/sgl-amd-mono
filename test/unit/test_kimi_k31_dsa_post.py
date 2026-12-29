@@ -357,7 +357,7 @@ def test_dsa_step_dispatches_dsa_post_and_routes(monkeypatch) -> None:
     layer.attn_boundary = SimpleNamespace(
         prepare=lambda hidden, fb, capture_gathered=None: hidden
     )
-    pk = SimpleNamespace(i=3, layer=layer, moe=SimpleNamespace())
+    pk = SimpleNamespace(i=3, layer=layer, moe=SimpleNamespace(), pre_w=None)
 
     monkeypatch.setitem(
         sys.modules,
@@ -403,29 +403,36 @@ def test_dsa_step_dispatches_dsa_post_and_routes(monkeypatch) -> None:
     assert routed_calls == [(b, sortv), (12, None)]
 
 
-def _dsa_warmup_wide(b):
-    pk0 = SimpleNamespace(i=3, nvb=1, front_rows=None, eps=1e-6, o_fmt=None)
-    pk1 = SimpleNamespace(i=7, nvb=1, front_rows=None, eps=1e-6, o_fmt=None)
-    pk2 = SimpleNamespace(i=11, nvb=2, front_rows=None, eps=1e-6, o_fmt=None)
+def test_dsa_post_warmup_bumps_epoch_and_deduplicates_variants(monkeypatch) -> None:
+    """warmup() deduplicates collective dsa_post builds by key and bumps self.epoch[0] once per launch."""
+    dispatched = _dispatch_directly(monkeypatch)
+    monkeypatch.setattr(torch.cuda, "synchronize", lambda: None)
+
+    b = 32
+    pk0 = SimpleNamespace(i=3, nvb=1, front_rows=None, eps=1e-6, o_fmt=None, pre_w=None)
+    pk1 = SimpleNamespace(i=7, nvb=1, front_rows=None, eps=1e-6, o_fmt=None, pre_w=None)
+    pk2 = SimpleNamespace(
+        i=11, nvb=2, front_rows=None, eps=1e-6, o_fmt=None, pre_w=None
+    )
 
     w = object.__new__(wide.Wide)
     w.L = 8
     w.state_bf16, w.ring = False, True
     w.device = torch.device("cpu")
     w.group = None
-    w.bb = SimpleNamespace(start_layer=0, end_layer=12, dspark_layers_to_capture=None)
-    w.layers, w.entry = {}, set()
+    w.layers = {}
     w.dsa_layers = {3: pk0, 7: pk1, 11: pk2}
     w.slots_dsa = {3: 0, 7: 1, 11: 2}
     w.buckets = (b,)
     w.epoch = torch.tensor([7, 0, 123, 456], dtype=torch.int32)
-    built = []
-    w._build_dsa_launch = lambda pk_, b_, cfg_, gram_cached=None: (
-        built.append((pk_.i, gram_cached)) or (lambda *args, stream=None: None)
+    built_ids = []
+    w._build_dsa_launch = lambda pk_, b_, cfg_: (
+        built_ids.append(pk_.i) or (lambda *args, stream=None: None)
     )
     w._dsa_launch_args = lambda *args: ()
     bufs = dict(
         cfg=None,
+        dsa_pre=None,
         core=torch.zeros(b, wide.KO, dtype=torch.bfloat16),
         pout=[
             torch.zeros(b, wide.H, dtype=torch.bfloat16),
@@ -433,38 +440,9 @@ def _dsa_warmup_wide(b):
         ],
     )
     w._ensure = lambda *, b, L: bufs
-    return w, built
-
-
-def test_dsa_post_warmup_bumps_epoch_and_deduplicates_variants(monkeypatch) -> None:
-    """warmup() deduplicates collective dsa_post builds by key and bumps self.epoch[0] once per launch."""
-    dispatched = _dispatch_directly(monkeypatch)
-    monkeypatch.setattr(torch.cuda, "synchronize", lambda: None)
-    monkeypatch.setattr(wide, "_gram_cache", lambda: False)
-
-    b = 32
-    w, built = _dsa_warmup_wide(b)
 
     w.warmup(buckets=(b,))
 
-    assert built == [(3, None), (11, None)]
+    assert built_ids == [3, 11]
     assert len(dispatched) == 2
     assert int(w.epoch[0].item()) == 9
-
-
-def test_dsa_post_warmup_builds_the_step_gram_cache(monkeypatch) -> None:
-    """With OPT_GRAM_CACHE, warmup() builds each dsa_post with the gram_cached a step passes, so a step's first
-    use of a bucket compiles nothing: the two nvb=1 layers differ in it and are both built."""
-    dispatched = _dispatch_directly(monkeypatch)
-    monkeypatch.setattr(torch.cuda, "synchronize", lambda: None)
-    monkeypatch.setattr(wide, "_gram_cache", lambda: True)
-
-    b = 32
-    w, built = _dsa_warmup_wide(b)
-
-    w.warmup(buckets=(b,))
-
-    _, dsa_b = w._step_builds(set(), "attn_res")
-    assert dsa_b == {3: 0, 7: 1, 11: 1}
-    assert built == [(3, 0), (7, 1), (11, 1)]
-    assert len(dispatched) == 3
