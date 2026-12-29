@@ -31,9 +31,32 @@ import torch
 
 # The SGLang names this module reads (test/unit/test_contract.py).
 SGLANG_READS = {
-    "srt/runtime_context.py": ("get_spec",),
+    "srt/runtime_context.py": ("get_spec", "get_parallel"),
+    "srt/arg_groups/fields/parallel.py": ("dcp_replicate_q_proj",),
+    "srt/models/deepseek_v2.py": (
+        "fused_qkv_a_proj_with_mqa",
+        "q_b_proj",
+        "q_a_layernorm",
+        "kv_a_layernorm",
+        "indexer",
+        "w_kc",
+        "w_scale",
+        "dcp_size",
+        "prepare_qkv_latent",
+        "use_deep_gemm_bmm",
+        "w_kc_qrep",
+        "q_b_proj_qrep_weight",
+    ),
+    "srt/models/deepseek_common/attention_forward_methods/forward_mla_rocm.py": (
+        '"_mono_pre"',
+        '"q_nope_out"',
+    ),
+    "srt/layers/attention/dsa/dsa_indexer.py": ("wk", "weights_proj", "wq_b"),
+    "srt/layers/attention/dsa/indexer_prologue_hip.py": ('"_mono_pre"',),
+    "srt/models/kimi_k3_amd/kimi_k3_hip.py": ("mono_output_gate_hip", '"gate"'),
     "srt/models/kimi_k3.py": (
         "KimiK3MoE",
+        "g_proj",
         "AuxHiddenStateList",
         "_cdiv",
         # the routed experts the launch's top-k / sort feed (_routed, _experts)
@@ -55,7 +78,6 @@ SGLANG_READS = {
         "set_attn_inputs",
         "clear_attn_inputs",
     ),
-    "srt/models/deepseek_v2.py": ("prepare_qkv_latent",),
     "srt/layers/activation.py": ("SituAndMul", "beta", "linear_beta"),
     # the new dev_amd moved KimiK3MoE's ROCm paths into kimi_k3_amd
     # NextAttnRead.max_tokens: the row cap of SGLang's column tail, which
@@ -126,20 +148,20 @@ BUCKETS = tuple(8 * r for r in REQ_BUCKETS)
 CFGS = {  # rows -> (up, in_proj, o_proj, front, shared down): bm:bn:wm:wn:ks; a bucket of b rows takes
     # the smallest key >= b (the largest key past them all), then the *_ROW_RANGES overrides below
     16: (
-        "16:128:1:8:8",
+        "32:64:2:4:8",
         "16:128:1:8:4",
         "16:128:1:8:4",
         "16:128:1:8:8",
-        "16:128:1:8:1",
+        "32:64:2:4:1",
     ),
     32: (
-        "32:128:2:4:8",
+        "32:64:2:4:8",
         "32:128:2:4:4",
-        "32:128:2:4:2",
+        "32:128:2:4:4",
         "32:128:2:4:8",
-        "32:128:2:4:1",
+        "32:64:2:4:1",
     ),
-    64: ("64:128:2:4:8", "64:128:2:4:4", "64:64:2:4:2", "64:128:2:4:8", "64:64:2:4:1"),
+    64: ("64:64:2:4:8", "64:128:2:4:4", "64:64:2:4:2", "64:128:2:4:8", "64:64:2:4:1"),
     128: (
         "128:32:4:2:8",
         "128:128:2:4:4",
@@ -809,6 +831,115 @@ def _pre_o_proj(layer, x, positions, fb, zero_allocator):
             get_attn_tp_context().clear_attn_inputs()
 
 
+def _env_bool(name: str, default: bool = True) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    v = raw.strip().lower()
+    if v in ("1", "true", "yes", "y", "on"):
+        return True
+    if v in ("0", "false", "no", "n", "off"):
+        return False
+    raise ValueError(f"invalid boolean value for {name}: {raw!r}")
+
+
+def _dsa_pre_weights(layer):
+    """Return ``(weights_dict, q_eps, kv_eps, qn)`` for wide ``dsa_pre``, or ``None``."""
+    if not _env_bool("SGLANG_AMD_MONO_K31_WIDE_DSA_PRE", True):
+        return None
+    from sgl_amd_mono.kimi_k31.gfx950 import dsa_pre as dpre
+
+    attn = layer.self_attn
+    idx = getattr(attn, "indexer", None)
+    fused = getattr(attn, "fused_qkv_a_proj_with_mqa", None)
+    if hasattr(attn, "qkv_conv1d") or idx is None or fused is None:
+        return None
+    dcp_size = getattr(attn, "dcp_size", None)
+    if dcp_size is None:
+        return None
+    if dcp_size > 1:
+        # Replica buffers are built after this check.
+        # If replication is requested, local-head `_mono_pre` q is unsafe.
+        from sglang.srt.runtime_context import get_parallel
+
+        if get_parallel().dcp_replicate_q_proj:
+            return None
+        dcp_qrep = getattr(attn, "_dcp_q_replicated", None)
+        if callable(dcp_qrep):
+            if dcp_qrep() is not False:
+                return None
+        else:
+            if not (
+                hasattr(attn, "w_kc_qrep") and hasattr(attn, "q_b_proj_qrep_weight")
+            ):
+                return None
+            if (
+                not getattr(attn, "use_deep_gemm_bmm", False)
+                and attn.w_kc_qrep is not None
+                and attn.q_b_proj_qrep_weight is not None
+            ):
+                return None
+    mods = (
+        ("w_qkv", fused, (dpre.LATW, dpre.H)),
+        ("w_g", getattr(attn, "g_proj", None), (dpre.GATE, dpre.H)),
+        ("w_k", getattr(idx, "wk", None), (dpre.IK, dpre.H)),
+        ("w_p", getattr(idx, "weights_proj", None), (dpre.IW, dpre.H)),
+        ("w_qb", getattr(attn, "q_b_proj", None), (dpre.QB, dpre.QL)),
+        ("w_iq", getattr(idx, "wq_b", None), (dpre.IQ, dpre.QL)),
+    )
+    w = {}
+    for name, mod, shape in mods:
+        if mod is None or getattr(mod, "bias", None) is not None:
+            return None
+        t = getattr(mod, "weight", None)
+        if (
+            not isinstance(t, torch.Tensor)
+            or t.dtype != torch.bfloat16
+            or tuple(t.shape) != shape
+            or not t.is_contiguous()
+            or t.data_ptr() % 16 != 0
+        ):
+            return None
+        w[name] = t
+    q_ln = getattr(attn, "q_a_layernorm", None)
+    kv_ln = getattr(attn, "kv_a_layernorm", None)
+    q_nw = getattr(q_ln, "weight", None)
+    kv_nw = getattr(kv_ln, "weight", None)
+    if (
+        not isinstance(q_nw, torch.Tensor)
+        or q_nw.dtype != torch.bfloat16
+        or tuple(q_nw.shape) != (dpre.QL,)
+        or not q_nw.is_contiguous()
+        or q_nw.data_ptr() % 16 != 0
+        or not isinstance(kv_nw, torch.Tensor)
+        or kv_nw.dtype != torch.bfloat16
+        or tuple(kv_nw.shape) != (dpre.KV,)
+        or not kv_nw.is_contiguous()
+        or kv_nw.data_ptr() % 16 != 0
+    ):
+        return None
+    w["q_nw"] = q_nw
+    w["kv_nw"] = kv_nw
+    wkc, wsc = getattr(attn, "w_kc", None), getattr(attn, "w_scale", None)
+    qn = (
+        isinstance(wkc, torch.Tensor)
+        and wkc.dtype == torch.bfloat16
+        and tuple(wkc.shape) == (dpre.NHQ, dpre.QN, dpre.KV)
+        and isinstance(wsc, (int, float))
+        and wsc == 1.0
+    )
+    if qn:
+        # Stage 3 reads [head, KV, QN]. Rebuild after weight updates:
+        # a contiguous copy (1.5 MiB per layer per rank) won't track changes to w_kc.
+        w_kc = wkc.transpose(1, 2).contiguous().view(dpre.NHQ * dpre.KV, dpre.QN)
+        if w_kc.data_ptr() % 16 != 0:
+            w_kc = w_kc.clone()
+        w["w_kc"] = w_kc
+    else:
+        w["w_kc"] = None
+    return w, q_ln.variance_epsilon, kv_ln.variance_epsilon, qn
+
+
 class _DSALayer:
     """A fusable DSA layer's weights as ``dsa_post`` reads them."""
 
@@ -833,6 +964,11 @@ class _DSALayer:
             w_sd=moe.shared_experts.down_proj.weight,
         )
         self.w["wf"], self.front_rows = _front_weight(moe, rank)
+        pre = _dsa_pre_weights(layer)
+        if pre is not None:
+            self.pre_w, self.q_eps, self.kv_eps, self.pre_qn = pre
+        else:
+            self.pre_w, self.q_eps, self.kv_eps, self.pre_qn = None, 0.0, 0.0, False
         self.shared = {t.untyped_storage().data_ptr() for t in layer.parameters()}
 
 
@@ -901,7 +1037,7 @@ class Wide:
         self.tabs = {}  # (bucket, layer) -> KDA table: every pointer in it is fixed once built
         self.epoch = torch.zeros(guard.GUARD_WORDS, dtype=torch.int32, device=device)
         # long enough for a capture variant's first compile on one rank while the
-        # others already wait (warmup() compiles the rest of what a step builds)
+        # others already wait (every other variant is compiled by warmup())
         ticks = guard.deadline_ticks(
             float(os.environ.get("SGLANG_AMD_MONO_K31_WIDE_DEADLINE_S", "900"))
         )
@@ -913,6 +1049,7 @@ class Wide:
         _say(
             f"{len(idx)} covered layers ({idx[0]} .. {idx[-1]}), {len(dsa_idx)} dsa_post layers"
             + (f" ({dsa_idx[0]} .. {dsa_idx[-1]})" if dsa_idx else "")
+            + f", {sum(pk.pre_w is not None for pk in self.dsa_layers.values())} dsa_pre layers"
             + f", {L} tokens a request, buckets {self.buckets}, captures {sorted(caps)}, "
             f"block-write {[i for i in idx if self.layers[i].write]}, tails into a run's first launch "
             f"{sorted(self.entry)}"
@@ -971,33 +1108,6 @@ class Wide:
             t1=pk.t1,
             restart=pk.write,
         )
-
-    def _step_builds(self, captures, capture_stream):
-        """The build each covered layer takes in a step, from the layers alone: KDA layer i ->
-        (variant, gram_cached), DSA post layer i -> gram_cached. backbone() launches these and
-        warmup() compiles them, so the two meet the same build keys."""
-        # OPT_GRAM_CACHE: the leading bank snapshots whose Gram entries a seam of the step has stored, in the
-        # KDA layer launches' scratch and in the DSA post launches' (a snapshot is written once a step)
-        gc_on, gc_kda, gc_dsa = _gram_cache(), 0, 0
-        kda, dsa = {}, {}
-        for i in range(self.bb.start_layer, self.bb.end_layer):
-            if i in self.dsa_layers:
-                nvb = self.dsa_layers[i].nvb
-                dsa[i] = min(gc_dsa, nvb) if gc_on else None
-                gc_dsa = max(gc_dsa, nvb)
-            elif i in self.layers and i not in self.entry:
-                v = self._variant(
-                    self.layers[i], captures=captures, capture_stream=capture_stream
-                )
-                gram = None
-                if gc_on:
-                    assert not v["write_a"] or gc_kda <= v["nvb_a"], (i, gc_kda)
-                    nc_a = min(gc_kda, v["nvb_a"])
-                    gc_kda = max(gc_kda, v["nvb_a"] + int(v["write_a"]))
-                    gram = (nc_a, min(gc_kda, v["nvb_m"]))
-                    gc_kda = max(gc_kda, v["nvb_m"])
-                kda[i] = (v, gram)
-        return kda, dsa
 
     def _ensure(self, *, b, L):
         """Peer buffer and activation buffers of bucket b (collective on first use:
@@ -1094,6 +1204,13 @@ class Wide:
         scr_dsa = scr_dsa_pb.bytes if scr_dsa_pb is not None else None
         if scr_dsa is not None:
             scr_dsa.zero_()
+        pre_bufs = None
+        if any(pk.pre_w is not None for pk in self.dsa_layers.values()):
+            from sgl_amd_mono.kimi_k31.gfx950 import dsa_pre as dpre
+
+            pre_bufs = dpre.alloc_buffers(
+                b, dev, qn=any(pk.pre_qn for pk in self.dsa_layers.values())
+            )
         bufs = dict(
             cfg=cfg,
             mid=z(b, SL),
@@ -1121,6 +1238,7 @@ class Wide:
                 if self.dsa_layers
                 else None
             ),
+            dsa_pre=pre_bufs,
             scratch=scr,
             scratch_pb=scr_pb,
             scratch_dsa=scr_dsa,
@@ -1332,8 +1450,8 @@ class Wide:
         )[0]
 
     def warmup(self, buckets=None):
-        """Compile every build a step of each bucket launches (``_step_builds``) by launching it
-        once on the real weights and dummy activations, with no KDA state (every slot -1).
+        """Compile every non-capture variant of every bucket by launching it once on
+        the real weights and dummy activations, with no KDA state (every slot -1).
         Every rank runs the same launches in the same order, before any step."""
         import time
 
@@ -1372,12 +1490,6 @@ class Wide:
                 else torch.zeros(1, k1.NH, k1.HD, k1.HD, dtype=sdt, device=dev)
             ),
         )
-        # DSpark sets the captured layers after the target loads, so their capture variants
-        # usually compile on a step's first use of a bucket
-        captures = set(self.bb.dspark_layers_to_capture or ())
-        kda_b, dsa_b = self._step_builds(
-            captures, _capture_stream(self.bb) if captures else "attn_res"
-        )
         n = 0
         for b in buckets or self.buckets:
             bufs = self._ensure(b=b, L=L)
@@ -1388,13 +1500,10 @@ class Wide:
             # one launch per distinct build; the weight formats are per layer, so the
             # ranks agree on the warmed set before any collective launch
             seen, need = set(), set()
-            for i, (v, gram) in kda_b.items():
-                pk = self.layers[i]
+            for pk in self.layers.values():
+                v = self._variant(pk, captures=set(), capture_stream="attn_res")
                 key = (
                     tuple(sorted(v.items())),
-                    gram,
-                    pk.eps,
-                    pk.onorm_eps,
                     pk.ip_fmt,
                     pk.ip_split,
                     pk.o_fmt,
@@ -1403,11 +1512,11 @@ class Wide:
                 )
                 if key not in seen:
                     seen.add(key)
-                    need.add(i)
+                    need.add(pk.i)
             warm_kda = _gather_rank_sets(self.group, need)
             for idx in warm_kda:
                 pk = self.layers[idx]
-                v, gram = kda_b[idx]
+                v = self._variant(pk, captures=set(), capture_stream="attn_res")
                 tab = pa.kda_table(
                     dev,
                     **pk.kda_w,
@@ -1420,37 +1529,47 @@ class Wide:
                 )
                 self.epoch[0] += 1
                 _run_compiled(
-                    self._build_launch(
-                        pk=pk,
-                        b=b,
-                        L=L,
-                        v=v,
-                        cfg=bufs["cfg"],
-                        **({} if gram is None else {"gram_cached": gram}),
-                    ),
+                    self._build_launch(pk=pk, b=b, L=L, v=v, cfg=bufs["cfg"]),
                     *self._launch_args(pk, b, bufs, tab, 0, self.slots[pk.i]),
                     torch.cuda.current_stream(),
                 )
                 n += 1
             seen_dsa, need_dsa = set(), set()
-            for i, gram in dsa_b.items():
-                pk = self.dsa_layers[i]
-                bkey = (pk.nvb, pk.front_rows, pk.eps, pk.o_fmt, gram)
+            for pk in self.dsa_layers.values():
+                bkey = (pk.nvb, pk.front_rows, pk.eps, pk.o_fmt)
                 if bkey not in seen_dsa:
                     seen_dsa.add(bkey)
-                    need_dsa.add(i)
+                    need_dsa.add(pk.i)
             warm_ids = _gather_rank_sets(self.group, need_dsa)
+            if bufs["dsa_pre"] is not None:
+                from sgl_amd_mono.kimi_k31.gfx950 import dsa_pre as dpre
+
+                seen_pre = set()
+                for pk in self.dsa_layers.values():
+                    if pk.pre_w is None:
+                        continue
+                    for rows_w in range(L, b + 1, L):
+                        skey = dpre.specialization_key(
+                            rows_w,
+                            q_eps=pk.q_eps,
+                            kv_eps=pk.kv_eps,
+                            qn=pk.pre_qn,
+                        )
+                        if skey in seen_pre:
+                            continue
+                        seen_pre.add(skey)
+                        dpre.launch_dsa_pre(
+                            bufs["pout"][0][:rows_w],
+                            **pk.pre_w,
+                            bufs=bufs["dsa_pre"],
+                            q_eps=pk.q_eps,
+                            kv_eps=pk.kv_eps,
+                        )
             for idx in warm_ids:
                 pk = self.dsa_layers[idx]
-                gram = dsa_b[idx]
                 self.epoch[0] += 1
                 _run_compiled(
-                    self._build_dsa_launch(
-                        pk,
-                        b,
-                        bufs["cfg"],
-                        **({} if gram is None else {"gram_cached": gram}),
-                    ),
+                    self._build_dsa_launch(pk, b, bufs["cfg"]),
                     *self._dsa_launch_args(
                         pk,
                         b,
@@ -1674,7 +1793,43 @@ class Wide:
         h = layer.attn_boundary.prepare(hidden, fb, capture_gathered=None)
         prefix = written_residual(fb)
         assert prefix is not None and prefix.shape == (rows, H), (prefix, rows)
-        core = _pre_o_proj(layer, h, positions, fb, zero_allocator)
+        if pk.pre_w is not None and bufs["dsa_pre"] is not None:
+            from sgl_amd_mono.kimi_k31.gfx950 import dsa_pre as dpre
+
+            h_in = (
+                h
+                if (h.is_contiguous() and h.data_ptr() % 16 == 0)
+                else h.clone(memory_format=torch.contiguous_format)
+            )
+            pbuf = bufs["dsa_pre"]
+            dpre.launch_dsa_pre(
+                h_in,
+                **pk.pre_w,
+                bufs=pbuf,
+                q_eps=pk.q_eps,
+                kv_eps=pk.kv_eps,
+            )
+            attn = layer.self_attn
+            attn.__dict__["_mono_pre"] = {
+                "q": pbuf["q"][:rows],
+                "latent": pbuf["latent"][:rows],
+                "k_nope": pbuf["k_nope"][:rows],
+                "q_lora": pbuf["q_lora"][:rows],
+                "gate": pbuf["gate"][:rows],
+                "q_nope_out": pbuf["qn"][:rows] if pk.pre_qn else None,
+            }
+            attn.indexer.__dict__["_mono_pre"] = {
+                "q": pbuf["idx_q"][:rows],
+                "k": pbuf["idx_k"][:rows],
+                "w": pbuf["idx_w"][:rows],
+            }
+            try:
+                core = _pre_o_proj(layer, h_in, positions, fb, zero_allocator)
+            finally:
+                attn.__dict__.pop("_mono_pre", None)
+                attn.indexer.__dict__.pop("_mono_pre", None)
+        else:
+            core = _pre_o_proj(layer, h, positions, fb, zero_allocator)
         assert core.shape == (rows, KO), (core.shape, rows, KO)
         cur = 1 - ping
         _run_compiled(
@@ -1744,7 +1899,9 @@ class Wide:
         ping = 0
         entry_prefix = None  # SGLang's prefix the next run's first launch reads (kept alive until it is enqueued)
         bank_synced_nvb = 0
-        kda_b, dsa_b = self._step_builds(captures, capture_stream)
+        # OPT_GRAM_CACHE: the leading bank snapshots whose Gram entries a seam of this step has stored, in the
+        # KDA layer launches' scratch and in the DSA post launches' (a snapshot is written once a step)
+        gc_on, gc_kda, gc_dsa = _gram_cache(), 0, 0
 
         def sync_bank(res):
             nonlocal bank_synced_nvb
@@ -1772,8 +1929,9 @@ class Wide:
                     bufs,
                     rows,
                     ping,
-                    dsa_b[i],
+                    min(gc_dsa, nvb) if gc_on else None,
                 )
+                gc_dsa = max(gc_dsa, nvb)
                 # When i is in self.entry, the next KDA launch (i+1, t1=True) consumes
                 # pout[ping], sh[ping], and lat_p[ping] directly via entry_prefix=None
                 # (and performs DSpark capture of layer i if i is in captures).
@@ -1831,7 +1989,7 @@ class Wide:
                 i += 1
             for n, li in enumerate(run):
                 pk = self.layers[li]
-                v, gram = kda_b[li]
+                v = self._variant(pk, captures=captures, capture_stream=capture_stream)
                 assert v["t1"] == (n > 0 or (li - 1) in self.entry)
                 assert res.num_valid_blocks == pk.nvb, (
                     li,
@@ -1841,6 +1999,13 @@ class Wide:
                 tab = self._kda_table(pk, ks, b, bufs)
                 cur = 1 - ping
                 pre = entry_prefix if n == 0 else None
+                gram = None
+                if gc_on:
+                    assert not v["write_a"] or gc_kda <= v["nvb_a"], (li, gc_kda)
+                    nc_a = min(gc_kda, v["nvb_a"])
+                    gc_kda = max(gc_kda, v["nvb_a"] + int(v["write_a"]))
+                    gram = (nc_a, min(gc_kda, v["nvb_m"]))
+                    gc_kda = max(gc_kda, v["nvb_m"])
                 _run_compiled(
                     self._build_launch(
                         pk=pk,
