@@ -37,9 +37,7 @@ the GLM-5.3-Flash decoder-layer kernel, which vLLM adapted from ROCm/aiter
 and its geometry, host runner and weight views; the Qwen3.8 MoE decode
 kernels of vllm-project/vllm#60833 (by way of sgl-project/sglang#43516); and the
 Qwen3.8 MoE 16-row layer kernel (``layer_block``) and its stages of
-vllm-project/vllm#67421, which vLLM adapted in part from ROCm/ATOM; and the
-Qwen3.8 wide decode layer kernels (``wide/``) of vllm-project/vllm#67421 and
-vllm-project/vllm#67678. Each
+vllm-project/vllm#67421, which vLLM adapted in part from ROCm/ATOM. Each
 adapted file names its origin in its header. These portions are distributed under
 the Apache License 2.0.
 
@@ -58,3 +56,11 @@ The Ergo layer, stages, layout and reference check are adapted from
 vllm-project/vllm at 2573ec592e42ee0999a422a3b504ed876be29a96,
 Copyright contributors to the vLLM project, under the Apache License 2.0.
 Each adapted file names the corresponding source path in its header.
+
+Files marked with the amd-kernels copyright include modified portions from
+Inferact/amd-kernels (Apache License 2.0, Copyright contributors to the
+amd-kernels project).
+The FlyDSL launch helper is adapted from ROCm/aiter
+(amd-aiter 0.1.21.post2). The MIT license above applies to
+sgl_amd_mono/minimax_m31/ops/compiled.py, Copyright (C) 2024-2026,
+Advanced Micro Devices, Inc. All rights reserved.
